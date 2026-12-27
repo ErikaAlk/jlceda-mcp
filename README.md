@@ -105,6 +105,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 启用规格匹配后，`suggestedQuantity` 是待核对需求中已有候选的件数，`withoutCandidate` 是尚未找到候选的件数。两者相加等于 `uncheckedQuantity`，汇总数字覆盖整板所有分页。
 
+原料号库存为零或数量不足时，工具也会为短缺部分查找候选。相关数量单列在 `shortageCandidateQuantity` 中，保留原料号的缺口 `confirmedShortage`。同一批库存只能分配一次。
+
 ### 常用工具
 
 | 组 | 工具 |

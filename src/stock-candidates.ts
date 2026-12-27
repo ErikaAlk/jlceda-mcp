@@ -15,7 +15,8 @@ interface Core {
   normalizePart(raw: object): Part;
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
 }
-interface Demand {
+export interface Demand {
+  required: number;
   designator: string;
   comment: string;
   value: string;
@@ -69,7 +70,7 @@ function allocate(graph: Edge[][], source: number, sink: number) {
 }
 
 export function suggestStock(corePath: string, inventory: Stock[], reserved: Map<string, number>,
-  demands: Demand[], boards: number) {
+  demands: Demand[]) {
   if (!statSync(corePath, { throwIfNoEntry: false })?.isFile()) throw new Error('找不到库存管家的本地匹配模块');
   const core: Core = createRequire(import.meta.url)(corePath);
   if (typeof core?.normalizePart !== 'function' || typeof core?.checkSpecs !== 'function') {
@@ -111,9 +112,10 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
   const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
   for (const batch of stock) connect(graph, batch.node, sink, batch.free);
   const assignments = requests.map(({ index, need, candidates }) => {
-    connect(graph, source, index, boards);
+    const quantity = demands[index].required;
+    connect(graph, source, index, quantity);
     return { index, need, candidates: candidates.map(candidate => ({
-      ...candidate, edge: connect(graph, index, candidate.batch.node, boards),
+      ...candidate, edge: connect(graph, index, candidate.batch.node, quantity),
     })) };
   });
   allocate(graph, source, sink);
@@ -122,7 +124,7 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
   for (const { index, need, candidates } of assignments) {
     const suggestions = [];
     for (const { batch, sameModel, check, edge } of candidates) {
-      const quantity = boards - edge.capacity;
+      const quantity = demands[index].required - edge.capacity;
       if (!quantity) continue;
       const { item, part } = batch;
       suggestions.push({ quantity, item, match: sameModel ? '同型号' : '同规格',

@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
-import { suggestStock } from '../stock-candidates.js';
+import { suggestStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -69,38 +69,53 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     async args => {
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
-      const groups = new Map<string, { available: number; designators: string[] }>();
+      const groups = new Map<string, { available: number; designators: string[]; missing: number[] }>();
+      const demands: Demand[] = [];
       const unchecked = [];
       let excluded = 0;
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
         const available = lookup(p.Supplier, part);
+        const spec = { designator, footprint: p.FootprintName, value: p.Value,
+          comment: p.Name, mpn: p['Manufacturer Part'] };
         if (available === undefined) {
-          unchecked.push({ designator, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name,
-            footprint: p.FootprintName, value: p.Value, comment: p.Name, mpn: p['Manufacturer Part'] });
+          unchecked.push({ ...spec, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
+          demands.push({ ...spec, required: args.boards });
           continue;
         }
-        if (!groups.has(part)) groups.set(part, { available, designators: [] });
-        groups.get(part)!.designators.push(designator);
+        if (!groups.has(part)) groups.set(part, { available, designators: [], missing: [] });
+        const group = groups.get(part)!;
+        group.designators.push(designator);
+        const required = Math.min(args.boards, group.designators.length * args.boards - available);
+        if (required > 0) {
+          group.missing.push(demands.length);
+          demands.push({ ...spec, required });
+        }
       }
-      const checked = [...groups].map(([part, { available, designators }]) => {
+      const reservations = new Map([...groups].map(([part, group]) => [part, group.designators.length * args.boards]));
+      const suggestions = corePath ? suggestStock(corePath, stock, reservations, demands) : undefined;
+      let shortageCandidateQuantity = 0;
+      const checked = [...groups].map(([part, { available, designators, missing }]) => {
         const required = args.boards * designators.length;
-        return { part, designators, required, available, shortage: Math.max(0, required - available) };
+        const alternatives = suggestions && missing.flatMap(index => suggestions.byRow.get(index)!.map(candidate =>
+          ({ ...candidate, designator: demands[index].designator })));
+        for (const row of alternatives ?? []) shortageCandidateQuantity += row.quantity;
+        return { part, designators, required, available, shortage: Math.max(0, required - available),
+          suggestions: alternatives };
       }).sort((a, b) => b.shortage - a.shortage);
-      const suggestions = corePath ? suggestStock(corePath, stock,
-        new Map(checked.map(row => [row.part, row.required])), unchecked, args.boards) : undefined;
+      const suggestedQuantity = suggestions && suggestions.suggestedQuantity - shortageCandidateQuantity;
       const rows = [
         ...checked.filter(row => row.shortage > 0),
-        ...unchecked.map(({ designator, ...info }, index) => ({ ...info, designators: [designator],
+        ...unchecked.map(({ designator, index, ...info }) => ({ ...info, designators: [designator],
           suggestions: suggestions?.byRow.get(index),
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
       ];
       return result(rows, args, { ...meta, boards: args.boards, excluded,
         required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
-        suggestedQuantity: suggestions?.suggestedQuantity,
-        withoutCandidate: suggestions && unchecked.length * args.boards - suggestions.suggestedQuantity,
+        suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
+        withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
