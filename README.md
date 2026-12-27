@@ -86,6 +86,10 @@ jlc-bridge/build/jlc-bridge.eext
 
 复查连接时，打开原理图页，向 `pcb_verify_nets` 传入同板 PCB 的 `documentUuid`。它会核对引脚和焊盘的网络名称，包括大小写和空网络，列出缺失或重复映射。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
 
+### 原理图引脚连线
+
+`sch_connect_pins` 在创建导线前根据网表核对两个引脚及可选的 `net`。已有网络名不一致，或无法在网表中唯一定位引脚时，工具会停止写入。扩展模式需更新扩展包。
+
 ### 连接库存管家
 
 在运行 MCP 的用户主目录创建 `.config/jlceda-mcp/inventory.json`，然后重启 MCP。示例使用已配置密钥和主机指纹的 SSH 别名。
