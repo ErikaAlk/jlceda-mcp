@@ -212,15 +212,28 @@ export async function relocateComponent(params: {
     );
   }
   const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard);
-
-  if (lines.size > 0) {
-    if (params.guard) await params.guard();
-    await api.pcb_PrimitiveLine.delete([...lines.keys()]);
+  if (params.guard) {
+    await params.guard();
+    const read: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.get(targetId);
+    if (!read || read.getState_Designator() !== params.designator ||
+        Math.abs(read.getState_X() - move.x) > 0.001 || Math.abs(read.getState_Y() - move.y) > 0.001 ||
+        Math.abs(read.getState_Rotation() - rotation) > 0.001) {
+      throw new Error('无法确认元件已移动到目标位置，已停止删除走线，请核对画布');
+    }
   }
-  if (arcs.size > 0) {
+  async function removeTracks(service: PCB_PrimitiveLine | PCB_PrimitiveArc, ids: string[]) {
+    if (!ids.length) return;
     if (params.guard) await params.guard();
-    await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
+    if (!await service.delete(ids)) throw new Error(`元件已移动，删除走线失败，请检查：${ids.join('、')}`);
+    if (params.guard) {
+      await params.guard();
+      const remaining = new Set(await service.getAllPrimitiveId());
+      const failed = ids.filter(id => remaining.has(id));
+      if (failed.length) throw new Error(`元件已移动，仍有走线未删除：${failed.join('、')}`);
+    }
   }
+  await removeTracks(api.pcb_PrimitiveLine, [...lines.keys()]);
+  await removeTracks(api.pcb_PrimitiveArc, [...arcs.keys()]);
   const deletedTracks = tracks.map((t) => t.getState_PrimitiveId());
 
   return {
