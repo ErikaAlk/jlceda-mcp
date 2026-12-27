@@ -142,6 +142,16 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
+手焊备件和线端配件在 `inventory_bom` 的 `extras` 中单列，每项填写立创料号 `part`、用途 `purpose`，按需要填写每板用量 `perBoard` 和整单固定备件数 `quantity`。例如三块板每板两套插头，整批另备一套，输入 `perBoard: 2` 和 `quantity: 1`，返回固定数 `fixed: 1` 和总需求 `quantity: 7`。按原料号和候选完成板上分配后，再按输入顺序分配剩余库存。重复料号共享余量，冲突批次需要人工核对。
+
+用 `view: "extras"` 查看各项的 `picks`、`uncovered` 和 `conflicts`。各视图分别返回额外需求 `extraRequired` 与未覆盖数量 `extraUncovered`，不计入板上需求。切换视图或翻页时保持同一份 `extras`。工具只读，不会扣减库存。
+
+备件分配和 `inventory_devices` 会核对批次的品牌、型号、封装、标称值记录、颜色、介质及额定参数。标称值写法不同也会提示复核，例如 `10kΩ` 与 `10000Ω`。备件检查包含本次已分配给板上器件的批次，同料号存在板上规格冲突时暂停该料号的备件分配。
+
+未填立创料号的线束可用 `uncodedMpn` 指定库存完整型号，省略 `part`。仅匹配料号栏为空的批次。型号匹配的分配量单列在 `extraReviewQuantity`，即使数量足够也会标记 `needsReview`。核对品牌、插头规格、间距、线径、线序及配合图后再取料。
+
+缺少封装的配件也计入待核实数量。按每个取料批次的 `needsReview` 统计各项的 `reviewQuantity`，根据 `review` 逐一复查。`extraRequired` 减去 `extraUncovered` 和 `extraReviewQuantity` 得到按料号和已有封装记录分配的数量。
+
 排除不装件后，所有待装配元件都需要非空、唯一的位号。位号按大小写无关的方式比较，重复时工具会指出需要核对的位号。
 
 手工装配时调用 `inventory_bom` 并传入 `{"boards":5,"view":"designators"}`，按位号自然排序查看型号、封装、标称值和取料位置。每行列出原料号可取数量 `confirmed`、待核对数量 `pending`、未覆盖数量 `uncovered` 和对应批次 `batches`。加上 `issuesOnly: true` 只看原料号未配齐的位号。
@@ -428,6 +438,8 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+`inventory_bom` 支持单独核对线束、配件及手焊备件。板上用料优先，剩余库存按清单顺序分配。
 
 手焊与接线检查支持核对成品孔、针距、排距、焊脚伸出量、首脚方向、烙铁接触空间和插头遮挡。丝印可逐脚检查，按预览清单移动位号，并在 Gerber 中复核阻焊开窗、板边、钻孔和阻焊桥。
 

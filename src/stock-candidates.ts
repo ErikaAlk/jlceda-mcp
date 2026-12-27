@@ -282,7 +282,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
   const sink = source + 1;
   const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
   const groupNodes = new Map<NonNullable<Demand['gap']>, number>();
-  for (const batch of stock) connect(graph, batch.node, sink, batch.free);
+  const remaining = stock.map(batch => connect(graph, batch.node, sink, batch.free));
   const assignments = requests.map(({ index, need, candidates }) => {
     const { required: quantity, gap } = demands[index];
     // 同料号的位号共享缺口，原装件留给缺少替代选择的位号。
@@ -312,5 +312,5 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
     }
     result.set(index, suggestions);
   }
-  return { byRow: result, suggestedQuantity };
+  return { byRow: result, suggestedQuantity, remaining: remaining.map(edge => edge.capacity) };
 }
