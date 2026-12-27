@@ -182,7 +182,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           primitiveIds: { type: 'array', items: { type: 'string' }, description: '走线图元 ID 列表' },
         }, required: ['primitiveIds'],
       },
-      execute: async (p) => bridge.command('delete_tracks', p),
+      execute: async (p) => bridge.command('delete_tracks_verified', p),
     },
     {
       name: 'delete_via', description: '删除过孔',
@@ -191,7 +191,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           primitiveIds: { type: 'array', items: { type: 'string' }, description: '过孔图元 ID 列表' },
         }, required: ['primitiveIds'],
       },
-      execute: async (p) => bridge.command('delete_via', p),
+      execute: async (p) => bridge.command('delete_via_verified', p),
     },
     // --- 铺铜 / 禁布区 ---
     {
