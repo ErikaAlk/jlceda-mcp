@@ -155,14 +155,17 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       }
       const { picks, surplus } = planPicking(stock, reservations);
       const suggestions = corePath ? await matchStock(corePath, surplus, demands) : undefined;
-      const remaining = surplus.map(({ item, free }, i) => ({ item, free: suggestions ? suggestions.remaining[i] : free }));
+      const remaining = args.extras ? surplus.map(({ item, free }, i) =>
+        ({ item, free: suggestions ? suggestions.remaining[i] : free })) : [];
       const extras = args.extras?.map(request => {
         const part = request.part && lcscCode(request.part);
         const model = request.uncodedMpn && stockKey(request.uncodedMpn);
-        const batches = remaining.filter(({ item, free }) => free > 0 && (part ?
-          lcscCode(item.lcsc) === part : !item.lcsc.trim() && stockKey(item.mpn) === model));
-        const { conflicts } = batchIdentity(batches.map(batch => batch.item));
-        const brands = new Set(batches.map(b => stockKey(b.item.brand)).filter(Boolean));
+        const matches = (item: Stock) => part ?
+          lcscCode(item.lcsc) === part : !item.lcsc.trim() && stockKey(item.mpn) === model;
+        const originals = stock.filter(item => item.qty > 0 && matches(item));
+        const batches = remaining.filter(({ item, free }) => free > 0 && matches(item));
+        const { conflicts } = batchIdentity(originals);
+        const brands = new Set(originals.map(item => stockKey(item.brand)).filter(Boolean));
         if (brands.size > 1) conflicts.push('库存批次品牌不同，请分批核对');
         const fixed = request.quantity ?? 0;
         const required = fixed + (request.perBoard ?? 0) * args.boards;
