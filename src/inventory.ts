@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { Ajv } from 'ajv/dist/jtd.js';
 
 const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
 const config = z.object({
@@ -36,9 +37,18 @@ export function stockByCode(items: Stock[]) {
   };
 }
 export const inventoryConfigured = () => existsSync(file);
+const parse = new Ajv().compileParser({});
 
 export async function readInventory(): Promise<Stock[]> {
-  const { host, user, database, programData } = config.parse(JSON.parse(readFileSync(file, 'utf8')));
+  const raw = await new Promise<string>((resolve, reject) => {
+    readFile(file, 'utf8', (error, data) => {
+      if (error) return reject(new Error(`无法读取库存配置（${error.code}）`));
+      resolve(data);
+    });
+  });
+  const settings = config.safeParse(parse(raw));
+  if (!settings.success) throw new Error('库存配置格式错误，请检查 inventory.json');
+  const { host, user, database, programData } = settings.data;
   // 仅传固定列名，搜索条件和工程数据留在本机。
   const query = "SELECT json_group_array(json_object(" +
     Object.keys(item.shape).map(key => `'${key}',${key}`).join(',') + ')) FROM items';
@@ -55,5 +65,7 @@ export async function readInventory(): Promise<Stock[]> {
       resolve(output);
     });
   });
-  return item.array().parse(JSON.parse(stdout));
+  const rows = item.array().safeParse(parse(stdout));
+  if (!rows.success) throw new Error('库存数据格式错误，请核对库存管家字段和 SSH 输出');
+  return rows.data;
 }
