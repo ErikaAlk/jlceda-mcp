@@ -28,6 +28,8 @@
 
 逐脚标注使用 `pcb_review_pin_labels`。从原理图和接口定义确认 `padNumber`、`text` 和 `expectedNet`，按实际装配面指定 `layer`，根据引脚间距和标注位置设定 `maxDistance`（mil）。逐项复核 `reasons` 与 `nearby`，检查 `uncheckedPads` 中是否有漏标引脚。共用标题、引线和封装内的方向图形另行查看。
 
+精简前把板名、版本、电压、配置和操作提示等必须保留的文字列入 `requiredTexts`，指定完整文字、装配面和期望次数。精简前后用同一份清单调用 `pcb_review_silkscreen`，检查每项的 `actual`、`matches` 和 `reasons`。多个接口都需要的电源或接地标记应按实际用途保留。
+
 核对目标 PCB 和工艺要求，将同一个 `padClearance`（mil）传给丝印检查与移动工具。用 `pcb_review_silkscreen` 检查位号完整性、重复文字和可精简参数，按工程要求传入 `minFontSize`、`minLineWidth`。再用 `pcb_get_silkscreens` 开启 `includeConflicts` 定位问题。
 
 指定 `documentUuid`，根据装配视角选择 `allowedRotations`，用 `pcb_preview_silkscreen` 预览。逐项核对建议外框与所属器件、相邻引脚和板边的关系。确认可以修改且建议位置无歧义后，使用相同参数调用 `pcb_auto_silkscreen`，将实际位置与预览逐项比对。核对所属引脚后再用 `pcb_move_silkscreen` 调整单条标注。空间不足时预留标注区域或用短引线，保持字高和笔画符合工艺要求。锁定项仍冲突时保留锁定并记录位置。

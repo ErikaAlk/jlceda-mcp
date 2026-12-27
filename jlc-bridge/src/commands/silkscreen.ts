@@ -353,7 +353,10 @@ export async function reviewPinLabels(params: {
     padClearance: result.padClearance, rows, uncheckedPads, reviewCount: rows.filter(row => row.reasons.length).length };
 }
 
-export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number }) {
+export async function reviewSilkscreen(params: {
+  guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number;
+  requiredTexts?: { text: string; layer?: number; count: number }[];
+}) {
   if (!params.guard) throw new Error('请指定检查丝印的目标 PCB');
   const { result, rowsById } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
   await params.guard();
@@ -412,9 +415,27 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
       oppositeSide.push({ ...owner, matches: attached });
     }
   }
+  const protectedIds = new Set<string>();
+  const typeIssues = new Set(typography.map(row => row.primitiveId));
+  const requiredTexts = params.requiredTexts?.map(requirement => {
+    const matches = [];
+    for (const item of result.silkscreens) {
+      if (item.text.trim() !== requirement.text || (requirement.layer && item.layer !== requirement.layer)) continue;
+      protectedIds.add(item.primitiveId);
+      matches.push({ primitiveId: item.primitiveId, layer: item.layer, locked: item.locked,
+        hasConflict: item.hasConflict, typographyIssue: typeIssues.has(item.primitiveId) });
+    }
+    const reasons = [];
+    if (matches.length < requirement.count) reasons.push('必要标注数量不足');
+    if (matches.length > requirement.count) reasons.push('请核对重复标注的用途');
+    if (matches.some(item => item.hasConflict)) reasons.push('存在几何冲突');
+    if (matches.some(item => item.typographyIssue)) reasons.push('请核对字号、笔画或阅读方向');
+    return { ...requirement, actual: matches.length, matches, reasons };
+  });
   await params.guard();
   return { componentCount: components.length, textCount: result.totalSilkscreens, padClearance: result.padClearance,
-    missing, duplicate, detached, oppositeSide, parameters, typography, conflicts, conflictSummary: result.conflictSummary,
+    missing, duplicate, detached, oppositeSide, requiredTexts,
+    parameters: parameters.filter(item => !protectedIds.has(item.primitiveId)), typography, conflicts, conflictSummary: result.conflictSummary,
     minFontSize: params.minFontSize, minLineWidth: params.minLineWidth,
     review: '核对独立文字、接口标注、极性和首脚。参数仅供精简参考，另查封装图形、阻焊开窗和制造文件。' };
 }

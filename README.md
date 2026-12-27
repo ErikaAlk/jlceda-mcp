@@ -163,6 +163,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 工具按完整文字匹配，区分大小写。`reviewCount` 统计需要复核的标注，`nearby` 列出同一元件上更近或等距的焊盘。`uncheckedPads` 列出检查清单未涉及的焊盘，核对是否遗漏必要信息。组名、引线标注、封装图形和实际插接方向需另行核对。
 
+给 `pcb_review_silkscreen` 传入 `requiredTexts` 可以在精简前后核对必要信息。例如 `[{"text":"REV A"},{"text":"GND","layer":3,"count":2}]` 表示两面合计一条 REV A，顶面两条 GND。按完整文字区分大小写，结果包含实际数量、图元、冲突和复核原因。匹配的必要文字从可精简参数中排除。清单仅用于本次检查，不会锁定图元。
+
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
 冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。

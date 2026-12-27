@@ -49,7 +49,13 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     documentUuid, padClearance,
     minFontSize: z.number().finite().positive().optional().describe('最小字号设置 (mil)'),
     minLineWidth: z.number().finite().positive().optional().describe('最小笔画线宽设置 (mil)'),
-  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'review_silkscreen', params));
+    requiredTexts: z.array(z.object({
+      text: z.string().trim().min(1).describe('必须保留的完整文字，区分大小写'),
+      layer: z.union([z.literal(3), z.literal(4)]).optional().describe('3 顶面，4 底面，省略时两面合计'),
+      count: z.number().int().positive().safe().default(1).describe('期望出现次数'),
+    })).min(1).max(100).optional().describe('板名、版本、电压、开关功能等必要标注'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge,
+    params.requiredTexts ? 'review_silkscreen_content' : 'review_silkscreen', params));
   server.tool('pcb_review_pin_labels', '只读核对一个接口的逐脚丝印，查找缺失、网络不符、靠近相邻焊盘和文字冲突', {
     documentUuid, padClearance,
     designator: z.string().trim().min(1).describe('接口位号'),
