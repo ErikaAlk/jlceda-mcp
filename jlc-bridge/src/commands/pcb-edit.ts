@@ -126,8 +126,9 @@ export async function relocateComponent(params: {
   const componentLocked = targetRow.getState_PrimitiveLock();
   const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
   const to = { ...move, rotation: move.rotation ?? from.rotation };
+  const delta = (from.rotation % 360) - (to.rotation % 360);
   const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
-    Math.abs((from.rotation - to.rotation) % 360) < 1e-7;
+    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
   if (unchanged) {
     if (params.guard) await params.guard();
     if (preview) return { designator: params.designator, componentId: targetId, from, to,
