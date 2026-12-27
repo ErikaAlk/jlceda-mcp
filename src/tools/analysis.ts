@@ -95,8 +95,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         part: z.string().trim().refine(s => !!lcscCode(s), '请填写完整立创料号').optional(),
         uncodedMpn: z.string().trim().min(1).optional().describe('仅匹配未填料号的库存完整型号，需核实实物'),
         purpose: z.string().trim().min(1).describe('用途，例如手焊备件、线端配件'),
-        quantity: z.number().int().positive().max(1000000).describe('整单额外数量，不乘板数'),
-      }).refine(row => !!row.part !== !!row.uncodedMpn, '每项填写 part 或 uncodedMpn 其中一个'))
+        quantity: z.number().int().positive().max(1000000).optional().describe('整单固定数量，不乘板数'),
+        perBoard: z.number().int().positive().max(1000000).optional().describe('每块板使用的配件数量'),
+      }).refine(row => !!row.part !== !!row.uncodedMpn, '每项填写 part 或 uncodedMpn 其中一个')
+        .refine(row => !!row.quantity || !!row.perBoard, '请填写整单固定数量 quantity 或每板用量 perBoard'))
         .min(1).max(200).optional().describe('按输入次序从板上用料分配后的剩余库存取料'),
       view: z.enum(['bom', 'picking', 'uncovered', 'designators', 'extras']).default('bom')
         .describe('picking 按库位备料，uncovered 列出未覆盖需求，designators 按位号查取料位置和数量，extras 单列备件和配件'),
@@ -162,7 +164,9 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const { conflicts } = batchIdentity(batches.map(batch => batch.item));
         const brands = new Set(batches.map(b => stockKey(b.item.brand)).filter(Boolean));
         if (brands.size > 1) conflicts.push('库存批次品牌不同，请分批核对');
-        let uncovered = request.quantity;
+        const fixed = request.quantity ?? 0;
+        const required = fixed + (request.perBoard ?? 0) * args.boards;
+        let uncovered = required;
         const picks = [];
         if (!conflicts.length) for (const batch of batches) {
           const quantity = Math.min(batch.free, uncovered);
@@ -172,7 +176,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           uncovered -= quantity;
           if (!uncovered) break;
         }
-        return { ...request, part, picks, uncovered, conflicts, needsReview: !part || !!conflicts.length };
+        return { ...request, part, fixed, quantity: required, picks, uncovered, conflicts, needsReview: !part || !!conflicts.length };
       });
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, specs, missing }]) => {

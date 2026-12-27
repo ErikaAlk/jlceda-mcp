@@ -142,7 +142,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
-手焊备件和线端配件在 `inventory_bom` 的 `extras` 中单列，每项填写立创料号 `part`、用途 `purpose` 和整单额外数量 `quantity`。数量不再乘板数。按原料号和候选完成板上分配后，再按输入顺序分配剩余库存。重复料号共享余量，冲突批次需要人工核对。
+手焊备件和线端配件在 `inventory_bom` 的 `extras` 中单列，每项填写立创料号 `part`、用途 `purpose`，按需要填写每板用量 `perBoard` 和整单固定备件数 `quantity`。例如三块板每板两套插头，整批另备一套，输入 `perBoard: 2` 和 `quantity: 1`，返回固定数 `fixed: 1` 和总需求 `quantity: 7`。按原料号和候选完成板上分配后，再按输入顺序分配剩余库存。重复料号共享余量，冲突批次需要人工核对。
 
 用 `view: "extras"` 查看各项的 `picks`、`uncovered` 和 `conflicts`。各视图分别返回额外需求 `extraRequired` 与未覆盖数量 `extraUncovered`，不计入板上需求。切换视图或翻页时保持同一份 `extras`。工具只读，不会扣减库存。
 
