@@ -16,6 +16,7 @@ interface Core {
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
 }
 export interface Demand {
+  gap?: { quantity: number };
   required: number;
   designator: string;
   comment: string;
@@ -124,10 +125,18 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
   const source = demands.length + stock.length;
   const sink = source + 1;
   const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
+  const groupNodes = new Map<NonNullable<Demand['gap']>, number>();
   for (const batch of stock) connect(graph, batch.node, sink, batch.free);
   const assignments = requests.map(({ index, need, candidates }) => {
-    const quantity = demands[index].required;
-    connect(graph, source, index, quantity);
+    const { required: quantity, gap } = demands[index];
+    // 同料号的位号共享缺口，原装件留给缺少替代选择的位号。
+    if (gap && !groupNodes.has(gap)) {
+      const node = graph.length;
+      graph.push([]);
+      groupNodes.set(gap, node);
+      connect(graph, source, node, gap.quantity);
+    }
+    connect(graph, gap ? groupNodes.get(gap)! : source, index, quantity);
     return { index, need, candidates: candidates.map(candidate => ({
       ...candidate, edge: connect(graph, index, candidate.batch.node, quantity),
     })) };

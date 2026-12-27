@@ -69,7 +69,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     async args => {
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
-      const groups = new Map<string, { available: number; designators: string[]; missing: number[] }>();
+      const groups = new Map<string, { available: number; specs: Demand[]; missing: number[] }>();
       const demands: Demand[] = [];
       const unchecked = [];
       let excluded = 0;
@@ -84,20 +84,25 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           demands.push({ ...spec, required: args.boards });
           continue;
         }
-        if (!groups.has(part)) groups.set(part, { available, designators: [], missing: [] });
-        const group = groups.get(part)!;
-        group.designators.push(designator);
-        const required = Math.min(args.boards, group.designators.length * args.boards - available);
-        if (required > 0) {
+        if (!groups.has(part)) groups.set(part, { available, specs: [], missing: [] });
+        groups.get(part)!.specs.push({ ...spec, required: args.boards });
+      }
+      const reservations = new Map<string, number>();
+      for (const [part, group] of groups) {
+        const required = group.specs.length * args.boards;
+        reservations.set(part, required);
+        if (required <= group.available) continue;
+        const gap = { quantity: required - group.available };
+        for (const spec of group.specs) {
           group.missing.push(demands.length);
-          demands.push({ ...spec, required });
+          demands.push({ ...spec, gap });
         }
       }
-      const reservations = new Map([...groups].map(([part, group]) => [part, group.designators.length * args.boards]));
       const { picks, surplus } = planPicking(stock, reservations);
       const suggestions = corePath ? suggestStock(corePath, surplus, demands) : undefined;
       let shortageCandidateQuantity = 0;
-      const checked = [...groups].map(([part, { available, designators, missing }]) => {
+      const checked = [...groups].map(([part, { available, specs, missing }]) => {
+        const designators = specs.map(spec => spec.designator);
         const required = args.boards * designators.length;
         const alternatives = suggestions && missing.flatMap(index => suggestions.byRow.get(index)!.map(candidate =>
           ({ ...candidate, designator: demands[index].designator })));
