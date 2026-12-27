@@ -139,7 +139,7 @@ const HANDLERS: Record<string, Handler> = {
   preview_relocation: (p) => relocateComponent(p as any, true),
   select_component: (p) => selectComponent(p as any),
   inspect_selection: p => inspectSelection(p as any),
-  delete_selected: () => deleteSelected(),
+  delete_selection_verified: p => deleteSelected(p as any),
   create_pcb_component: (p) => createPcbComponent(p as any),
   create_component_verified: p => {
     if (typeof p.guard !== 'function') throw new Error('请先指定放置元件的目标 PCB');
