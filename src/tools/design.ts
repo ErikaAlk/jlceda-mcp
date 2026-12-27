@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode } from '../inventory.js';
+import { batchIdentity, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey } from '../inventory.js';
 import { searchModels, searchNominal } from '../stock-candidates.js';
 import { isLcsc, lcscCode } from '../lcsc.js';
 
@@ -36,14 +36,12 @@ const inventoryFilter = z.object({
 const offset = z.number().int().safe().nonnegative().default(0);
 const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
 
-const packageKey = (value: string) => value.normalize('NFKC').trim().toLowerCase();
-
 async function searchStock({ keyword, footprint, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
-  const requestedPackage = footprint && packageKey(footprint);
+  const requestedPackage = footprint && stockKey(footprint);
   const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
   const { items, corePath } = await readStockSnapshot();
   const matches = items.filter(row => {
-    if (requestedPackage && packageKey(row.footprint) !== requestedPackage) return false;
+    if (requestedPackage && stockKey(row.footprint) !== requestedPackage) return false;
     if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
     if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
     if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
@@ -85,25 +83,29 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
       const revision = inventoryRevision(['devices', libraryUuid, minQuantity, matches], expectedRevision,
         '库存选型结果已变化，请从第一页重新查询');
       const rows = [];
+      const conflictingBatches = [];
       for (const { code, available } of codes.slice(offset, offset + limit)) {
+        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
+        const { models, footprints, conflicts } = batchIdentity(batches);
+        if (conflicts.length) {
+          conflictingBatches.push({ code, conflicts, batches: batches.map(({ mpn, footprint, qty }) => ({ mpn, footprint, qty })) });
+          continue;
+        }
         const found = await bridge.command('device_search', { keyword: code, libraryUuid, limit: 50, page: 1 });
         const entries = supplierFields.extend({ uuid: name, libraryUuid: name, name: z.string(),
           symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
         const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
           deviceCode(entry) === code)
           .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
-        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
         const review = [];
         if (!devices.length) review.push('当前检索未找到该料号的完整符号与封装绑定，请按型号核对');
         if (batches.some(row => !row.footprint.trim())) review.push('部分库存批次未填写封装，请按实物和器件图纸核对');
-        rows.push({ code, available, devices, review,
-          models: [...new Set(batches.map(row => row.mpn.trim()).filter(Boolean))],
-          footprints: [...new Set(batches.map(row => row.footprint.trim()).filter(Boolean))] });
+        rows.push({ code, available, devices, review, models, footprints });
       }
       const uncoded = matches.filter(row => !lcscCode(row.lcsc));
       return { content: [{ type: 'text', text: JSON.stringify({ revision, total: codes.length,
         nextOffset: offset + limit < codes.length ? offset + limit : null,
-        uncodedBatches: uncoded.length,
+        conflictingBatches, uncodedBatches: uncoded.length,
         uncodedPreview: uncoded.slice(0, 5).map(({ name, alias, mpn, footprint, qty }) =>
           ({ name, alias, mpn, footprint, qty, sufficient: qty >= minQuantity })),
         rows }) }] };

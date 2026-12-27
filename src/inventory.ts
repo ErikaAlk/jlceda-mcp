@@ -24,6 +24,17 @@ const item = z.object({
   current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
 export type Stock = z.infer<typeof item>;
+
+export const stockKey = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+
+export function batchIdentity(batches: Stock[]) {
+  const models = [...new Set(batches.map(row => row.mpn.trim()).filter(Boolean))];
+  const footprints = [...new Set(batches.map(row => row.footprint.trim()).filter(Boolean))];
+  const conflicts = [];
+  if (new Set(models.map(stockKey)).size > 1) conflicts.push('库存批次型号不同，请分批核对');
+  if (new Set(footprints.map(stockKey)).size > 1) conflicts.push('库存批次封装不同，请分批核对');
+  return { models, footprints, conflicts };
+}
 export const expectedRevision = z.string().regex(/^[0-9a-f]{64}$/).optional()
   .describe('传入同一查询返回的 revision，结果变化时终止翻页');
 

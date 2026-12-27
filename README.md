@@ -163,6 +163,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `inventory_devices` 的 `models` 和 `footprints` 来自匹配批次，`review` 提示库存封装缺失、器件绑定缺失等情况。`uncodedPreview` 固定展示最多五个缺少有效料号的批次，`sufficient` 按单批数量计算。翻页时不要重复累计。需要全部批次时用 `inventory_search` 查询，按实物和完整订货号核对。
 
+当匹配批次的同一料号出现多个不同的非空型号或封装时，该料号单列在 `conflictingBatches`，逐批显示数量，暂不用于放置。`total` 和 `nextOffset` 按待核对的料号计算，包含这些冲突项。即使 `rows` 为空也应检查下一页。
+
 ### 手焊插装检查
 
 调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。
