@@ -131,12 +131,16 @@ export function searchNominal(...args: Parameters<typeof filterNominal>) {
   return runStockWorker({ action: 'nominal', args });
 }
 
-interface ModelRequest { mpn: string; footprint: string; designator: string; value: string }
+interface ModelRequest { mpn: string; footprint: string; designator: string; value: string; comment: string }
+
+function normalizeStock(core: Core, item: Stock) {
+  return normalizeForMatch(core, { ...item, loadCap: item.load_cap });
+}
 
 export function modelCandidates(corePath: string, items: Stock[], devices: ModelRequest[]) {
   const core = loadCore(corePath);
   const stock = items.filter(item => item.qty > 0 && !item.lcsc.trim() && item.mpn && item.footprint)
-    .map(item => ({ item, part: normalizeForMatch(core, item) }));
+    .map(item => ({ item, part: normalizeStock(core, item) }));
   return devices.map(device => {
     const need = normalizeForMatch(core, device);
     if (!need.pkg || !need.mpnReal || /^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)) return [];
@@ -207,7 +211,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
   demands: Demand[]) {
   const core = loadCore(corePath);
   const stock = surplus.map(({ item, free }, index) => {
-    const part = normalizeForMatch(core, { ...item, loadCap: item.load_cap });
+    const part = normalizeStock(core, item);
     return { part, item, free, node: demands.length + index };
   });
 

@@ -113,6 +113,7 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     const models = stock.corePath ? await searchModels(stock.corePath, stock.items, rows.map(({ properties }) => ({
       mpn: String(properties?.['Manufacturer Part'] ?? ''), footprint: String(properties?.['Supplier Footprint'] ?? ''),
       designator: String(properties?.Designator ?? ''), value: String(properties?.Value ?? ''),
+      comment: String(properties?.['LCSC Part Name'] ?? ''),
     }))) : undefined;
     const ranked = rows.map((row, index) => {
       const available = lookup('LCSC', deviceCode(row));
