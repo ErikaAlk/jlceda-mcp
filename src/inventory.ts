@@ -33,6 +33,15 @@ export function batchIdentity(batches: Stock[]) {
   const conflicts = [];
   if (new Set(models.map(stockKey)).size > 1) conflicts.push('库存批次型号不同，请分批核对');
   if (new Set(footprints.map(stockKey)).size > 1) conflicts.push('库存批次封装不同，请分批核对');
+  const fields = { brand: '品牌', value: '标称值记录', color: '颜色', dielectric: '介质',
+    voltage: '耐压', power: '功率', current: '电流', tolerance: '误差', load_cap: '负载电容' };
+  for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+    const values = batches.map(row => row[key]).filter(value => value !== null)
+      .map(value => String(value).normalize('NFKC').trim()).filter(Boolean);
+    if (new Set(key === 'value' ? values : values.map(stockKey)).size > 1) {
+      conflicts.push(`库存批次${fields[key]}不同，请分批核对`);
+    }
+  }
   return { models, footprints, conflicts };
 }
 export const expectedRevision = z.string().regex(/^[0-9a-f]{64}$/).optional()

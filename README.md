@@ -146,6 +146,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 用 `view: "extras"` 查看各项的 `picks`、`uncovered` 和 `conflicts`。各视图分别返回额外需求 `extraRequired` 与未覆盖数量 `extraUncovered`，不计入板上需求。切换视图或翻页时保持同一份 `extras`。工具只读，不会扣减库存。
 
+备件分配和 `inventory_devices` 会核对批次的品牌、型号、封装、标称值记录、颜色、介质及额定参数。标称值写法不同也会提示复核，例如 `10kΩ` 与 `10000Ω`。备件检查包含本次已分配给板上器件的批次，同料号存在板上规格冲突时暂停该料号的备件分配。
+
 未填立创料号的线束可用 `uncodedMpn` 指定库存完整型号，省略 `part`。仅匹配料号栏为空的批次。型号匹配的分配量单列在 `extraReviewQuantity`，即使数量足够也会标记 `needsReview`。核对品牌、插头规格、间距、线径、线序及配合图后再取料。
 
 缺少封装的配件也计入待核实数量。按每个取料批次的 `needsReview` 统计各项的 `reviewQuantity`，根据 `review` 逐一复查。`extraRequired` 减去 `extraUncovered` 和 `extraReviewQuantity` 得到按料号和已有封装记录分配的数量。

@@ -128,10 +128,12 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           comment: p.Name, mpn: p['Manufacturer Part'] };
         included.push({ spec, part, supplier: p.Supplier, available: lookup(p.Supplier, part) });
       }
+      const conflictingParts = new Set<string>();
       const conflicts = corePath ? await checkStockCodes(corePath, stock, included
         .filter(row => row.available !== undefined).map(({ spec, part }) => ({ ...spec, code: part }))) : undefined;
       for (const { spec, part, supplier, available: recorded } of included) {
         const stockConflicts = conflicts?.get(spec.designator);
+        if (stockConflicts) conflictingParts.add(part);
         const available = stockConflicts ? undefined : recorded;
         if (available === undefined) {
           unchecked.push({ ...spec, part, supplier, stockConflicts,
@@ -165,8 +167,9 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const originals = stock.filter(item => item.qty > 0 && matches(item));
         const batches = remaining.filter(({ item, free }) => free > 0 && matches(item));
         const { conflicts } = batchIdentity(originals);
-        const brands = new Set(originals.map(item => stockKey(item.brand)).filter(Boolean));
-        if (brands.size > 1) conflicts.push('库存批次品牌不同，请分批核对');
+        if (part && conflictingParts.has(part)) {
+          conflicts.push('同料号的板上器件与库存规格有冲突，请核实后再分配备件');
+        }
         const fixed = request.quantity ?? 0;
         const required = fixed + (request.perBoard ?? 0) * args.boards;
         let uncovered = required;
