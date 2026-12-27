@@ -45,6 +45,7 @@ import {
 import { autoSilkscreen, getSilkscreens, moveSilkscreen, reviewPinLabels, reviewSilkscreen } from './commands/silkscreen';
 import { getNetlist, getSchematicState, runSchDrc } from './commands/schematic';
 import { assertTarget, designCommands } from './commands/design';
+import { edaApi } from './eda';
 
 type Handler = (params: Record<string, any>) => Promise<any> | any;
 
@@ -65,8 +66,23 @@ const checkedRelocation: Handler = p => {
 const HANDLERS: Record<string, Handler> = {
   ...designCommands,
   pcb_rebuild_copper_checked: designCommands.pcb_rebuild_copper,
+  pcb_read_current: async ({ action, params, documentUuid }) => {
+    if (!['get_pads_checked', 'get_tracks_checked', 'get_silkscreens_checked', 'solder_access',
+      'connector_access', 'review_pin_labels', 'review_silkscreen', 'review_silkscreen_content'].includes(action)) {
+      throw new Error('该操作不支持直接读取当前 PCB');
+    }
+    const projectUuid = (await edaApi().dmt_Project.getCurrentProjectInfo())?.uuid;
+    const document = await edaApi().dmt_SelectControl.getCurrentDocumentInfo();
+    if (!projectUuid || !document?.uuid || document.documentType !== 3) throw new Error('请打开目标 PCB');
+    if (documentUuid && document.uuid !== documentUuid) throw new Error('当前文档与指定 PCB 不符');
+    const target = { projectUuid, documentUuid: document.uuid };
+    const data = await HANDLERS.pcb_agent_checked({ ...target, action, params });
+    await assertTarget(target, 3);
+    return { ...target, data };
+  },
   pcb_agent_checked: async ({ action, params, projectUuid, documentUuid }) => {
-    if (!projectUuid || !documentUuid || !Object.prototype.hasOwnProperty.call(HANDLERS, action) || action === 'pcb_agent_checked') {
+    if (!projectUuid || !documentUuid || !Object.prototype.hasOwnProperty.call(HANDLERS, action) ||
+        action === 'pcb_agent_checked' || action === 'pcb_read_current') {
       throw new Error('代理动作或目标无效');
     }
     const guard = () => assertTarget({ projectUuid, documentUuid }, 3);
