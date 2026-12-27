@@ -62,6 +62,8 @@
 
 逐脚标注使用 `pcb_review_pin_labels`。从原理图和接口定义确认 `padNumber`、`text` 和 `expectedNet`，按实际装配面指定 `layer`，根据引脚间距和标注位置设定 `maxDistance`（mil）。逐项复核 `reasons` 与 `nearby`，检查 `uncheckedPads` 中是否有漏标引脚。共用标题、引线和封装内的方向图形另行查看。
 
+对独立接线焊盘与测试点，调用 `pcb_review_wire_labels`，将未映射焊盘的 `primitiveId` 作为 `padId`，逐项提供 `text`、`expectedNet`。两种标注检查的 `otherNearby` 会提示距离更近或相同的外部焊盘，需核实文字指向。
+
 按实际观察面复用接线检查的 `occupiedZones`（毫米），分别核对焊好接口、插好线束两种状态的 `matches[].blockedBy`。调整标注后再查逐脚对应关系、焊盘间距和文字冲突。
 
 精简前把板名、版本、电压、配置和操作提示等必须保留的文字列入 `requiredTexts`，指定完整文字、装配面和期望次数。精简前后用同一份清单调用 `pcb_review_silkscreen`，检查每项的 `actual`、`matches` 和 `reasons`。多个接口都需要的电源或接地标记应按实际用途保留。

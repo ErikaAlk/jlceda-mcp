@@ -184,6 +184,7 @@ const HANDLERS: Record<string, Handler> = {
   review_silkscreen: p => reviewSilkscreen(p),
   review_silkscreen_content: p => reviewSilkscreen(p),
   review_pin_labels: p => reviewPinLabels(p as any),
+  review_wire_labels: p => reviewPinLabels({ ...p, designator: undefined } as any),
   move_silkscreen: (p) => moveSilkscreen(p as any),
   auto_silkscreen: (p) => autoSilkscreen(p),
   move_silkscreen_checked: p => {

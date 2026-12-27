@@ -232,6 +232,10 @@ jlc-bridge/build/jlc-bridge.eext
 
 复用接线检查的 `occupiedZones`，按观察面传入已安装的端子、插头和线束投影，尺寸与偏移使用毫米。逐脚查看 `matches[].blockedBy`，按实际插线状态确认极性和功能标注仍然可读。
 
+无位号的独立接线焊盘用 `pcb_review_wire_labels`。指定 `documentUuid`、丝印层 `layer`、`maxDistance` 和 `padClearance`（mil）。从 `pcb_verify_nets` 的 `unmapped` 视图取得焊盘编号 `primitiveId`，在 `labels` 中逐项填写 `padId`、`expectedNet` 和 `text`。复核另一面焊盘、网络不符、同名标注和相邻焊盘歧义。
+
+两种标注检查都会列出同面或贯穿板子的其他焊盘。若 `matches[].otherNearby` 中有距离更近或相同的焊盘，检查相邻接口和独立焊盘之间的标注指向，即使网络同名也需确认。
+
 工具按完整文字匹配，区分大小写。`reviewCount` 统计需要复核的标注，`nearby` 列出同一元件上更近或等距的焊盘。`uncheckedPads` 列出检查清单未涉及的焊盘，核对是否遗漏必要信息。组名、引线标注、封装图形和实际插接方向需另行核对。
 
 给 `pcb_review_silkscreen` 传入 `requiredTexts` 可以在精简前后核对必要信息。例如 `[{"text":"REV A"},{"text":"GND","layer":3,"count":2}]` 表示两面合计一条 REV A，顶面两条 GND。按完整文字区分大小写，结果包含实际数量、图元、冲突和复核原因。匹配的必要文字从可精简参数中排除。清单仅用于本次检查，不会锁定图元。
@@ -349,7 +353,7 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 | 布线 | `pcb_route_track` `pcb_create_via` `pcb_delete_tracks` `pcb_delete_via` |
 | 铜箔 | `pcb_create_copper_pour` `pcb_create_keepout` `pcb_delete_pour` `pcb_delete_keepout` |
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
-| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
+| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_review_wire_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
 | 检查 | `pcb_run_drc` `sch_run_drc` `pcb_verify_nets` `pcb_route_stats` [`pcb_review_gerber`](#核对制造文件) |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
