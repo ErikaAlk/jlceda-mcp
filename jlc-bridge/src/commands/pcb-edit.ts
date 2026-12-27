@@ -369,11 +369,7 @@ export async function deleteTracks(params: any): Promise<any> {
   return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
 }
 
-/**
- * 建过孔。
- * holeDiameter 兼容 drill 这个名字 —— MCP 那边的 pcb_create_via 一直传 drill，
- * 而这边只认 holeDiameter，于是钻孔尺寸被静默丢掉、全部按默认 10mil 建。
- */
+/** 创建过孔，钻孔直径支持 holeDiameter 和 drill。 */
 export async function createVia(params: {
   net: string;
   x: number;
@@ -390,15 +386,14 @@ export async function createVia(params: {
   const net = String(params?.net || '').trim();
   if (!net) throw new Error('需要 net');
 
-  const x = toFinite(params?.x, NaN);
-  const y = toFinite(params?.y, NaN);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('需要 x/y');
-
-  const holeRaw = params?.holeDiameter ?? params?.drill;
-  const holeDiameter = Math.max(1, toFinite(holeRaw, 10));
-  const diameter = Math.max(holeDiameter + 1, toFinite(params?.diameter, 22));
-  const viaType = Number.isFinite(Number(params?.viaType)) ? Number(params.viaType) : undefined;
-  const primitiveLock = Boolean(params?.primitiveLock);
+  const { x, y, diameter, viaType, primitiveLock = false } = params;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('过孔坐标必须是有限数字');
+  const holeDiameter = params.holeDiameter ?? params.drill;
+  if (params.drill !== undefined && params.drill !== holeDiameter) throw new Error('两处钻孔直径不一致');
+  if (holeDiameter === undefined || !Number.isFinite(holeDiameter) || holeDiameter <= 0) throw new Error('钻孔直径必须是正数');
+  if (diameter === undefined || !Number.isFinite(diameter) || diameter <= holeDiameter) throw new Error('过孔外径必须大于钻孔直径');
+  if (viaType !== undefined && ![0, 1, 2].includes(viaType)) throw new Error('过孔类型无效');
+  if (typeof primitiveLock !== 'boolean') throw new Error('过孔锁定状态必须是布尔值');
 
   const via = await api.pcb_PrimitiveVia.create(
     net,

@@ -138,6 +138,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+创建过孔时，`drill` 和 `diameter` 均使用 mil。钻孔直径必须大于零，外径必须大于钻孔直径。尺寸不符时会在写入前拒绝请求。
+
 ### 预览 PCB 元件搬迁
 
 扩展模式请先更新同一版本的扩展包。新版服务使用带文档检查的搬迁命令，旧扩展会拒绝执行。4.1 命令行模式直接使用构建后的命令。
