@@ -10,7 +10,11 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
     documentUuid: z.string().trim().min(1).optional().describe('指定预览时的 PCB 文档，省略时使用当前 PCB'),
   });
   function componentTool(name: string, description: string, action: string) {
-    server.tool(name, description, move.shape, ({ documentUuid, ...params }: z.infer<typeof move>) =>
+    const schema = action === 'relocate_component_checked' ? move.extend({
+      expectedComponentId: z.string().trim().min(1).optional().describe('预览返回的 componentId'),
+      expectedTrackIds: z.array(z.string().trim().min(1)).optional().describe('预览中 affectedTracks 的全部 id，变化时停止'),
+    }) : move;
+    server.tool(name, description, schema.shape, ({ documentUuid, ...params }: z.infer<typeof schema>) =>
       bridge.withinSession(async () => {
         const context = await bridge.command('design_context') as {
           projectUuid: string; document?: { uuid: string; documentType: number };

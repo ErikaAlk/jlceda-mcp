@@ -118,6 +118,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 预览、移动和搬迁均可传入 `documentUuid`。把预览返回的文档标识传给搬迁工具，可以防止切换 PCB 后误操作其他板子。执行时也会核对当前工程与文档。位置不变且角度相同（含整圈旋转）时，预览和搬迁均返回 `unchanged: true`，保留原有走线。
 
+搬迁时还可传入 `expectedComponentId`（预览中的 `componentId`）和 `expectedTrackIds`（`affectedTracks` 中的全部 `id`）。元件 ID 或即将删除的走线 ID 集合发生变化时会在写入前停止。空数组表示不允许删除任何走线。
+
 ### 常用工具
 
 | 组 | 工具 |

@@ -108,6 +108,8 @@ export async function moveComponent(params: {
  * 移动失败时一条走线都还没删。
  */
 export async function relocateComponent(params: {
+  expectedComponentId?: string;
+  expectedTrackIds?: string[];
   guard?: () => Promise<unknown>;
   designator: string;
   x: number;
@@ -123,6 +125,18 @@ export async function relocateComponent(params: {
     throw new Error('这版 嘉立创EDA 不支持删除走线');
   }
   const { id: targetId, row: targetRow } = await findComponentRow(params.designator);
+  if (params.expectedComponentId !== undefined && params.expectedComponentId !== targetId) {
+    throw new Error('当前元件与预览的元件 ID 不符，请重新预览');
+  }
+  function verifyTracks(ids: string[]) {
+    const expected = params.expectedTrackIds;
+    if (expected === undefined) return;
+    const current = new Set(ids);
+    if (expected.length !== current.size || new Set(expected).size !== current.size ||
+        !expected.every(id => current.has(id))) {
+      throw new Error('受影响的走线与预览不符，请重新预览');
+    }
+  }
   const componentLocked = targetRow.getState_PrimitiveLock();
   const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
   const to = { ...move, rotation: move.rotation ?? from.rotation };
@@ -130,6 +144,7 @@ export async function relocateComponent(params: {
   const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
     Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
   if (unchanged) {
+    verifyTracks([]);
     if (params.guard) await params.guard();
     if (preview) return { designator: params.designator, componentId: targetId, from, to,
       unchanged, componentLocked, lockedTracks: [], canMove: !componentLocked, affectedTracks: [], netsToReroute: [] };
@@ -175,6 +190,7 @@ export async function relocateComponent(params: {
   }
 
   const tracks = [...lines.values(), ...arcs.values()];
+  verifyTracks([...lines.keys(), ...arcs.keys()]);
   const locked = tracks.filter((t) => t.getState_PrimitiveLock()).map((t) => t.getState_PrimitiveId());
   const uniqueNets = Array.from(
     new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
