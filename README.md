@@ -122,6 +122,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 按库位备料时调用 `inventory_bom`，例如 `{"boards":5,"view":"picking"}`。清单按库位自然排序，未填写库位的批次排在末尾。原料号批次列出适用位号，`confirmedPickQuantity` 是整单实际可取的原料号数量。标记为 `needsReview: true` 的候选按批次合计，`targets` 逐项列出位号、数量和核对事项，`reviewPickQuantity` 单独统计候选总数。缺料详情使用默认 BOM 视图查询。
 
+每个取料批次的 `targets` 都注明各位号应取数量。原料号分配会扣除已经列为候选的位号需求，跨批次分配也不会重复计算。
+
 ### 预览 PCB 元件搬迁
 
 扩展模式请先更新同一版本的扩展包。新版服务使用带文档检查的搬迁命令，旧扩展会拒绝执行。4.1 命令行模式直接使用构建后的命令。

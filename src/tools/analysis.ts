@@ -150,9 +150,27 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
       if (args.view === 'bom') return result(rows, args, summary);
-      const confirmed = checked.flatMap(row => row.picks.map(pick => ({
-        ...pick, part: row.part, designators: row.designators, needsReview: false,
-      })));
+      const confirmed = checked.flatMap(row => {
+        const group = groups.get(row.part)!;
+        const remaining = group.specs.map((spec, index) => {
+          const candidates = suggestions?.byRow.get(group.missing[index]);
+          return spec.required - (candidates?.reduce((sum, c) => sum + c.quantity, 0) ?? 0);
+        });
+        let index = 0;
+        return row.picks.map(pick => {
+          const targets = [];
+          let left = pick.quantity;
+          while (left > 0) {
+            if (index >= remaining.length) throw new Error('取料批次数量超过位号需求');
+            const quantity = Math.min(left, remaining[index]);
+            if (quantity) targets.push({ designator: group.specs[index].designator, quantity });
+            remaining[index] -= quantity;
+            left -= quantity;
+            if (!remaining[index]) index++;
+          }
+          return { ...pick, part: row.part, designators: targets.map(t => t.designator), targets, needsReview: false };
+        });
+      });
       type Target = { designator: string; quantity: number; match: string; review: string[] };
       // 工作线程一次返回整份分配表，同一批库存的各次分配共享同一个对象。
       const batches = new Map<Stock, Target[]>();
