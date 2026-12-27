@@ -76,6 +76,10 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     grid: z.object({
       rows: z.array(z.array(name).min(2)).min(2).describe('按物理次序列出等长各排，同一列的脚号放在相同位置'),
       spacingMm: size.describe('相邻两排中心线间距 (mm)'),
+      orientation: z.object({
+        view: z.enum(['top', 'bottom']).describe('图纸观察面，顶面或底面'),
+        nextRow: z.enum(['left', 'right']).describe('沿首排给出的脚号顺序看，下一排应在左侧还是右侧'),
+      }).optional().describe('从独立的接线图或器件图纸核对排布方向'),
     }).optional().describe('多排矩形阵列，须同时填写 rowPitchMm，省略 padNumbers'),
     pin: pin.describe('圆针填最大直径，矩形针填最大宽度、厚度，方针两项相同'),
     holeReductionMm: allowance.describe('设计孔径到最小成品孔径的最大减小量，按板厂资料填写'),
@@ -115,16 +119,21 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     const far = selected[selected.length - 1];
     const cross = dx * (far.y - first.y) - dy * (far.x - first.x);
     if (grid && !cross) throw new Error('无法确定行间方向，请核对首排与末排的脚号');
+    const orientation = grid?.orientation;
+    const observed = (orientation?.view === 'bottom' ? -cross : cross) > 0 ? 'left' : 'right';
+    const orientationMatches = orientation ? observed === orientation.nextRow : null;
     const gridGeometry = grid && {
       ...grid, rowPitchMm, columnCount: columns,
       measuredSpacingMm: Math.abs(cross) * 0.0254 / span / (grid.rows.length - 1),
-      direction: cross > 0 ? '沿首排首脚到末脚方向的左侧' : '沿首排首脚到末脚方向的右侧',
+      view: orientation?.view ?? 'top', observed, orientationMatches,
+      direction: observed === 'left' ? '沿首排首脚到末脚方向的左侧' : '沿首排首脚到末脚方向的右侧',
     };
     const cx = (first.x + far.x) / 2, cy = (first.y + far.y) / 2;
     const rows = selected.map(({ primitiveId, padNumber, net, hole, x, y }, i) => {
       const reasons = [];
       const pad = { primitiveId, padNumber, net };
       if (!hole) return { ...pad, reasons: ['无钻孔，请核对是否为贴片焊盘'] };
+      if (orientationMatches === false) reasons.push('排布方向与图纸不符，请核对观察面和镜像脚序');
       if (leadProjection) reasons.push(...leadProjection.reasons);
       if (!hole.metallization) reasons.push('非金属化孔，请核对用途和电气连接');
       if (hole.shape !== 'ROUND') return { ...pad, reasons: [...reasons, '槽孔需要按长轴、短轴和方向单独核对'] };
@@ -147,7 +156,8 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     const result = { projectUuid: data.projectUuid, documentUuid, designator, pinDiameterMm, requiredHoleMm,
       rows, rowGeometry, gridGeometry, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
       uncheckedPads: data.pads.filter(p => !selected.includes(p)).map(p => p.padNumber),
-      note: (grid ? '按首排方向与对角中心估算矩形阵列，孔偏移按最不利方向计入。' :
+      note: (grid && !orientation ? '未提供图纸方向，尚未检查镜像脚序。' : '') +
+        (grid ? '按首排方向与对角中心估算矩形阵列，孔偏移按最不利方向计入。' :
         rowGeometry ? '单排居中估算，孔偏移按最不利方向计入。' : '另查整排孔距。') +
         (leadProjection ? '伸出量按板厚和有效引脚长度的极限组合估算。' : '尚未检查板厚和焊脚伸出量。') +
         '另查首脚方向、未检查的定位结构、焊点高度和工具空间，需实物试装。' };
