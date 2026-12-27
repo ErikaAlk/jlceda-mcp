@@ -348,18 +348,69 @@ export async function relocateComponent(params: {
   };
 }
 
-export async function selectComponent(params: { designator: string }): Promise<any> {
-  const api = edaApi();
-  if (!api?.pcb_SelectControl?.selectByDesignator) throw new Error('这版 嘉立创EDA 不支持按位号选中');
-  await api.pcb_SelectControl.selectByDesignator(params.designator);
-  return { selected: params.designator };
+export async function selectComponent(params: { designator: string; guard: () => Promise<unknown> }) {
+  if (typeof params.guard !== 'function') throw new Error('请先指定选中元件的目标 PCB');
+  const { id } = await findComponentRow(params.designator);
+  const selection = edaApi().pcb_SelectControl;
+  await params.guard();
+  if (!await selection.clearSelected()) throw new Error('EDA 未能清空当前选区');
+  await params.guard();
+  if (!await selection.doSelectPrimitives([id])) throw new Error('EDA 未能选中指定元件');
+  await params.guard();
+  const ids: string[] = await selection.getAllSelectedPrimitives_PrimitiveId();
+  if (ids.length !== 1 || ids[0] !== id) throw new Error('当前选区与指定元件不符，请核对画布');
+  return { selected: params.designator, primitiveId: id };
 }
 
-export async function deleteSelected(): Promise<any> {
-  const api = edaApi();
-  if (!api?.pcb_SelectControl?.deleteSelected) throw new Error('这版 嘉立创EDA 不支持删除选中项');
-  await api.pcb_SelectControl.deleteSelected();
-  return { deleted: true };
+type SelectedPrimitive = IPCB_Primitive & {
+  getState_PrimitiveLock?: () => boolean;
+  getState_Designator?: () => string;
+  getState_Net?: () => string;
+  getState_Layer?: () => number;
+};
+
+export async function inspectSelection(params: { guard: () => Promise<unknown> }) {
+  if (typeof params.guard !== 'function') throw new Error('请先指定读取选区的目标 PCB');
+  const selection = edaApi().pcb_SelectControl;
+  const selected: SelectedPrimitive[] = await selection.getAllSelectedPrimitives();
+  const rows = selected.map(row => ({
+    primitiveId: row.getState_PrimitiveId(), type: row.getState_PrimitiveType(),
+    locked: row.getState_PrimitiveLock?.() ?? null, designator: row.getState_Designator?.(),
+    net: row.getState_Net?.(), layer: row.getState_Layer?.(),
+  }));
+  const ids: string[] = await selection.getAllSelectedPrimitives_PrimitiveId();
+  await params.guard();
+  const known = new Set(rows.map(row => row.primitiveId));
+  if (known.size !== rows.length || new Set(ids).size !== ids.length ||
+      ids.length !== rows.length || ids.some(id => !id || !known.has(id))) {
+    throw new Error('选区已变化或存在无法识别的图元，请重新选择');
+  }
+  return { count: rows.length, primitiveIds: ids, rows };
+}
+
+export async function deleteSelected(params: { guard: () => Promise<unknown>; expectedIds: string[] }) {
+  const { expectedIds } = params;
+  if (!Array.isArray(expectedIds) || !expectedIds.length || new Set(expectedIds).size !== expectedIds.length) {
+    throw new Error('请先读取选区并提供完整且无重复的图元编号');
+  }
+  const { rows, primitiveIds } = await inspectSelection(params);
+  const ids = new Set(primitiveIds);
+  if (ids.size !== expectedIds.length || expectedIds.some(id => !ids.has(id))) throw new Error('选区已变化，请重新核对');
+  if (rows.some(row => row.locked !== false)) throw new Error('选区中有锁定状态未知或已锁定的图元');
+  const type = rows[0].type;
+  if (rows.some(row => row.type !== type)) throw new Error('请按图元类型分别选择和删除');
+  const supported = ['Component', 'Line', 'Arc', 'Via', 'String', 'Fill', 'Polyline', 'Pour', 'Region', 'Image', 'Dimension', 'Object'];
+  if (!supported.includes(type)) throw new Error(`无法直接删除选中的 ${type}，请核对图元归属`);
+  const service = edaApi()[`pcb_Primitive${type}`];
+  const current = new Set(await service.getAllPrimitiveId());
+  if (expectedIds.some(id => !current.has(id))) throw new Error('选区含有无法独立操作的图元，请重新核对');
+  await params.guard();
+  if (!await service.delete(expectedIds)) throw new Error('EDA 未确认删除结果，请核对画布');
+  await params.guard();
+  const remaining = new Set(await service.getAllPrimitiveId());
+  await params.guard();
+  if (expectedIds.some(id => remaining.has(id))) throw new Error('选中图元仍存在，请核对画布');
+  return { deleted: true, type, deletedIds: expectedIds };
 }
 
 export async function createPcbComponent(params: {

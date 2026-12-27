@@ -303,7 +303,16 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
       },
       execute: async (p) => bridge.command('select_component', p),
     },
-    simple('delete_selected', 'delete_selected', '删除当前选中的对象'),
+    simple('inspect_selection', 'inspect_selection', '读取当前选区的图元编号、类型和锁定状态'),
+    {
+      name: 'delete_selected', description: '核对授权删除的选区后按图元编号删除同类型未锁定图元',
+      input_schema: {
+        type: 'object', properties: {
+          expectedIds: { type: 'array', items: { type: 'string' }, description: 'inspect_selection 返回的完整 primitiveIds' },
+        }, required: ['expectedIds'],
+      },
+      execute: async (p) => bridge.command('delete_selection_verified', p),
+    },
     {
       name: 'create_pcb_component', description: '从库中放置元件到 PCB',
       input_schema: {

@@ -38,17 +38,18 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   },
     (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
 
-  server.tool('pcb_select_component', '在编辑器中选中元件', {
-    designator: z.string().describe('元件位号'),
-  }, async ({ designator }: { designator: string }) => {
-    const data = await bridge.command('select_component', { designator });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  server.tool('pcb_select_component', '按位号查找唯一元件，替换当前选区并读回图元编号', {
+    documentUuid: move.shape.documentUuid, designator: move.shape.designator,
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'select_component', params));
 
-  server.tool('pcb_delete_selected', '删除当前选中的对象', {}, async () => {
-    const data = await bridge.command('delete_selected');
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  server.tool('pcb_get_selection', '只读核对当前 PCB 选中的图元编号、类型和锁定状态', {
+    documentUuid: move.shape.documentUuid,
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'inspect_selection', params));
+
+  server.tool('pcb_delete_selected', '核对选区后按编号删除同类型未锁定图元，再读回确认', {
+    documentUuid: z.string().trim().min(1).describe('pcb_get_selection 返回的目标 PCB 文档'),
+    expectedIds: z.array(z.string().trim().min(1)).min(1).describe('pcb_get_selection 返回的完整 primitiveIds'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'delete_selection_verified', params));
 
   server.tool('pcb_create_component', '从库中放置元件到 PCB', {
     documentUuid: z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB'),

@@ -42,6 +42,7 @@ import {
   relocateComponent,
   routeTrack,
   selectComponent,
+  inspectSelection,
 } from './commands/pcb-edit';
 import { autoSilkscreen, getSilkscreens, moveSilkscreen, reviewPinLabels, reviewSilkscreen } from './commands/silkscreen';
 import { getNetlist, getSchematicState, runSchDrc } from './commands/schematic';
@@ -137,7 +138,8 @@ const HANDLERS: Record<string, Handler> = {
   relocate_component_with_readback: checkedRelocation,
   preview_relocation: (p) => relocateComponent(p as any, true),
   select_component: (p) => selectComponent(p as any),
-  delete_selected: () => deleteSelected(),
+  inspect_selection: p => inspectSelection(p as any),
+  delete_selection_verified: p => deleteSelected(p as any),
   create_pcb_component: (p) => createPcbComponent(p as any),
   create_component_verified: p => {
     if (typeof p.guard !== 'function') throw new Error('请先指定放置元件的目标 PCB');
