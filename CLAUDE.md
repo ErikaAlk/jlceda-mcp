@@ -3,6 +3,14 @@
 新会话进来先读这份，再读 [README.md](README.md)（那份是给人看的用法）。
 这份是给 agent 看的：**架构、不许破坏的不变量、会浪费你半小时的坑**。
 
+## 外壳与结构仿真
+
+可以直接通过 MCP 调用本机仿真工具。先读 [调用示例和模型假设](docs/mechanical.md)，用 `mech_status` 检查 Python 环境。已有 STEP 时无需连接 EDA。外壳由 `pcb_create_enclosure` 生成时，将返回目录与文件名组成绝对路径。
+
+- `mech_inspect` 核对毫米坐标、实体数量和质量，`mech_clearance` 检查装配和直线拆装路径。
+- `mech_simulate` 的 plate 适用于等厚水平板，solid 适用于单实体外壳。`mech_snap` 适用于等厚平面弹臂。按真实支承、材料、质量和载荷设置参数，换网格复核。检查扫频覆盖、应变和剩余咬合量，区分仿真与实测。
+- 服务端入口在 `src/tools/mechanical.ts`，固定计算脚本在 `tools/mechanical.py`，通过独立目录中的 JSON 交换数据。安装依赖后构建服务端，运行 `node --test tests/mechanical.test.mjs`，确认没有跳过。
+
 ## 两个组件
 
 专业版 4.1.140 的命令行窗口通过 `eda_sessions`、`eda_select_session` 绑定。服务调用 `jlc-bridge/dist/session.js` 中的同一份命令注册表，构建时需安装两个目录的依赖。命令行窗口的来源包含会话标识，不向 WebSocket 开放通配来源。自动布局和布线启动后通过 `pcb_job` 读回状态。导入旧工程后检查泪滴网络，重建铺铜并重新运行 DRC。该版本中多边形的 discretize 尚不可用，板框读取保留原始弧段。

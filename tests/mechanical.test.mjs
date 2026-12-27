@@ -42,13 +42,18 @@ test('通过实际 MCP 创建外壳并核对几何、薄板和实体响应', {
   for (const model of ['solid','plate']) {
     const r = await call('mech_simulate',{...loaded,model});
     assert.ok(Math.abs(r.massG-3.498)<.001);
-    assert.ok(r.peakRelativeMm>0 && r.maxDisplacementMm>0 && r.frequenciesHz[0]>0);
+    // 长约 33 mm、宽 20 mm、厚 2 mm 的悬臂，端部 1 N 的梁理论挠度约 0.56 mm。
+    assert.ok(Math.abs(r.maxDisplacementMm-.56)<.14, JSON.stringify(r));
+    assert.ok(r.peakRelativeMm>0 && r.frequenciesHz[0]>0);
     assert.equal(JSON.parse(readFileSync(join(r.directory,'result.json'))).model,model);
   }
   const snap = await call('mech_snap',{file,...material,supports:[fixed],hooks:[{region:end,direction:[0,1]}],
     travelMm:.3,engagementMm:.2,allowanceMm:.25});
   assert.ok(snap.pushPerHookN>0 && snap.peakStrainPct>0);
   assert.equal(snap.positiveMargin,false);
+  const free = await call('mech_simulate',{file,...material,model:'plate'});
+  assert.equal(free.frequenciesHz.length,8);
+  assert.ok(free.frequenciesHz[0]>1);
   const invalid = await client.callTool({name:'mech_simulate',arguments:{...loaded,model:'plate',supports:[]}});
   assert.ok(invalid.isError);
 });

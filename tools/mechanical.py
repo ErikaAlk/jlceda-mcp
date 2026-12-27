@@ -10,7 +10,7 @@ import scipy
 import skfem
 from scipy.sparse import diags
 from scipy.sparse.linalg import eigsh, splu
-from skfem import Basis, MeshTri, MeshTet, ElementTriMorley, ElementVector, ElementTriP1, ElementTetP1, BilinearForm, asm
+from skfem import Basis, MeshTri, MeshTet, ElementTriMorley, ElementVector, ElementTriP1, ElementTetP2, BilinearForm, asm
 from skfem.helpers import dd, ddot, trace, dot
 from skfem.models.elasticity import linear_elasticity
 from skfem.models.poisson import mass
@@ -162,7 +162,10 @@ def system(p, kind, domain, thickness):
         M = asm(mass, basis)*thickness
     else:
         solid = kind == 'solid'
-        basis = Basis(domain, ElementVector(ElementTetP1() if solid else ElementTriP1()))
+        # 一次四面体在薄壁弯曲中偏硬，实体使用带边中点的二次单元。
+        if solid:
+            require(3*(domain.nvertices+domain.nedges) <= 42000, '实体自由度超过 42000，请增大 meshMm')
+        basis = Basis(domain, ElementVector(ElementTetP2() if solid else ElementTriP1()))
         lam = E*nu/((1+nu)*(1-2*nu)) if solid else E*nu/(1-nu**2)
         factor = 1 if solid else thickness
         K = asm(linear_elasticity(lam, E/(2*(1+nu))), basis)*factor
@@ -176,9 +179,9 @@ def simulate(p):
     snap = kind == 'snap'
     domain, h, volume = mesh(p, kind)
     basis, K, M = system(p, kind, domain, h)
-    dofs = basis.nodal_dofs
+    dofs = basis.nodal_dofs if plate else np.array(basis.split_indices())
     axes = [2] if plate else list(range(domain.dim()))
-    xyz = domain.p.T*1000
+    xyz = basis.doflocs[:, dofs[0]].T*1000
     selected = []
 
     def select(box):
@@ -233,7 +236,7 @@ def simulate(p):
             f'请检查实体连接、材料和支承，最低特征值为 {values[:rigid+1]}')
     values, shapes = values[rigid:], shapes[:, rigid:]
     hz = np.sqrt(values)/(2*np.pi)
-    result = dict(model=kind, nodes=domain.nvertices, elements=domain.nelements, freeDofs=len(free),
+    result = dict(model=kind, nodes=len(xyz), elements=domain.nelements, freeDofs=len(free),
                   massG=total*1000, frequenciesHz=hz.tolist(), selectedNodes=selected)
     if not held:
         return result

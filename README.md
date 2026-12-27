@@ -1,6 +1,6 @@
 # jlceda-mcp
 
-通过 MCP 在嘉立创 EDA 专业版中选器件、绘制原理图、导入 PCB、布局布线、复查设计，并导出可打印的外壳。
+通过 MCP 在嘉立创 EDA 专业版中选器件、绘制原理图、导入 PCB、布局布线和复查设计。还可以生成可打印外壳，在本机检查装配间隙、板件振动和卡扣变形。
 
 ```
 Claude Code ⇄ mcp-server（内含 broker） ⇄ 嘉立创EDA 的 JLC MCP 扩展
@@ -80,6 +80,7 @@ jlc-bridge/build/jlc-bridge.eext
 3. 打开 PCB 后调用 `pcb_import_schematic`。默认由编辑器显示变更。4.1.140 传入 `apply` 会自动应用全部变更，清单中的位号、引脚和网络仅供写入后核对。检查新器件位置及原有走线、泪滴的网络。
 4. 用 `pcb_create_outline` 建立板框，`pcb_mounting_hole` 添加安装孔。`pcb_get_outline` 读取实际板边。坐标和线宽使用 mil。用 `pcb_batch_move` 摆放器件，`pcb_route_pads` 连接同网络焊盘。4.1.140 支持 `pcb_auto_layout` 和 `pcb_auto_route`，用 `pcb_job` 等待任务完成。
 5. 用 `pcb_rebuild_copper` 重建覆铜，`removeIslands: true` 同时关闭保留孤岛。结合 `pcb_run_drc` 和 `pcb_route_stats` 修正连接及间距，检查通过后保存。用 [pcb_create_enclosure](docs/enclosure.md) 输出 STEP、STL。载流、温升和机械配合仍需实测。
+6. 已有 STEP 时可以直接[运行结构仿真](docs/mechanical.md)，无需打开 EDA。用 `mech_status` 核实环境，`mech_inspect` 核对模型尺寸和方向，`mech_clearance` 检查装配。用 `mech_simulate` 计算板件或外壳的固有频率、载荷挠度和扫频响应，用 `mech_snap` 估算卡扣的装入应变和剩余咬合量。修改几何后用新文件复算。
 
 复查连接时，打开原理图页，向 `pcb_verify_nets` 传入同板 PCB 的 `documentUuid`。它会核对引脚和焊盘的网络名称，包括大小写和空网络，列出缺失或重复映射。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
 
@@ -112,6 +113,7 @@ jlc-bridge/build/jlc-bridge.eext
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
 | 丝印 | `pcb_move_silkscreen` `pcb_auto_silkscreen`（自动避让焊盘 / 过孔 / 其它丝印，元件位号也在内） |
 | 检查 | `pcb_run_drc` `sch_run_drc` |
+| [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | 原理图 | `sch_get_state`（元件+网络，可按位号过滤）`sch_get_netlist`（连接关系，可按网络/位号点查）`pcb_open_document` |
 | 计算 | `calc_impedance`（含反算线宽）`calc_trace_width`（IPC-2221） |
 | 诊断 | `pcb_ping` `pcb_get_feature_support` `bridge_status` |
@@ -183,6 +185,8 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+新增五个本机机械设计工具，支持 STEP 和 STL 检查、装配预览、间隙采样、板件与实体有限元分析、卡扣计算。依赖安装与调用示例见[结构仿真](docs/mechanical.md)。
 
 新增库存管家只读检索，支持按最低数量、额定参数和误差筛选。器件库搜索优先显示库存充足的器件，整板核对可按生产数量计算缺料。
 
