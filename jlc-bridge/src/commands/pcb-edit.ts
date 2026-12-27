@@ -361,12 +361,16 @@ export async function routeTrack(params: {
   };
 }
 
-export async function deleteTracks(params: any): Promise<any> {
+export async function deleteTracks(params: DeleteParams) {
   const api = edaApi();
-  if (!api?.pcb_PrimitiveLine?.delete) throw new Error('这版 嘉立创EDA 不支持删除走线');
-  const primitiveIds = parsePrimitiveIds(params);
-  const ok = await api.pcb_PrimitiveLine.delete(primitiveIds as any);
-  return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
+  const layers: IPCB_LayerItem[] = await api.pcb_Layer.getAllLayers();
+  const allowed = new Set(layers.filter(layer => layer.type === 'SIGNAL' && layer.layerStatus !== 0 && !layer.locked)
+    .map(layer => layer.id));
+  return deleteVerified(api.pcb_PrimitiveLine, params, '走线', item => {
+    if (!('getState_Layer' in item) || !allowed.has(item.getState_Layer())) {
+      throw new Error(`只能删除已启用且未锁定的信号层走线：${item.getState_PrimitiveId()}`);
+    }
+  });
 }
 
 /** 创建过孔，钻孔直径支持 holeDiameter 和 drill。 */
@@ -435,12 +439,53 @@ export async function createVia(params: {
     diameter: read.getState_Diameter(), viaType: read.getState_ViaType(), primitiveLock: read.getState_PrimitiveLock() };
 }
 
-export async function deleteVia(params: any): Promise<any> {
-  const api = edaApi();
-  if (!api?.pcb_PrimitiveVia?.delete) throw new Error('这版 嘉立创EDA 不支持删除过孔');
-  const primitiveIds = parsePrimitiveIds(params);
-  const ok = await api.pcb_PrimitiveVia.delete(primitiveIds as any);
-  return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
+interface DeleteParams {
+  primitiveIds?: unknown;
+  primitiveId?: unknown;
+  id?: unknown;
+  guard?: () => Promise<unknown>;
+}
+
+function deletionIds(params: DeleteParams) {
+  const values = params.primitiveIds ?? [params.primitiveId ?? params.id];
+  if (!Array.isArray(values) || !values.length || values.some(id => typeof id !== 'string' || !id.trim())) {
+    throw new Error('请提供非空图元 ID 列表');
+  }
+  const ids: string[] = values.map(id => id.trim());
+  if (new Set(ids).size !== ids.length) throw new Error('删除列表中有重复图元 ID');
+  return ids;
+}
+
+async function deleteVerified(service: PCB_PrimitiveVia | PCB_PrimitiveLine, params: DeleteParams,
+  label: '走线' | '过孔', check?: (item: IPCB_PrimitiveLine | IPCB_PrimitiveVia) => void) {
+  const primitiveIds = deletionIds(params);
+  if (params.guard) await params.guard();
+  const items = await service.get(primitiveIds);
+  const found = new Set(items.map(item => item.getState_PrimitiveId()));
+  const missing = primitiveIds.filter(id => !found.has(id));
+  if (missing.length) throw new Error(`找不到指定${label}：${missing.join('、')}`);
+  if (items.length !== primitiveIds.length) throw new Error('读回图元数量与删除列表不符');
+  for (const item of items) {
+    if (item.getState_PrimitiveType() !== (label === '走线' ? 'Line' : 'Via')) {
+      throw new Error(`图元类型与${label}不符：${item.getState_PrimitiveId()}`);
+    }
+    if (item.getState_PrimitiveLock()) throw new Error(`${label}已锁定：${item.getState_PrimitiveId()}`);
+    check?.(item);
+  }
+  if (params.guard) await params.guard();
+  const deleted = await service.delete(primitiveIds);
+  if (params.guard) await params.guard();
+  const current = await service.getAllPrimitiveId();
+  if (!Array.isArray(current)) throw new Error(`无法核对${label}删除结果，请检查画布`);
+  const remaining = new Set(current);
+  const failed = primitiveIds.filter(id => remaining.has(id));
+  if (failed.length) throw new Error(`仍有${label}未删除：${failed.join('、')}`);
+  if (!deleted) throw new Error(`EDA 报告删除${label}失败，但已查不到目标 ID，请核对画布`);
+  return { deleted: true, primitiveIds };
+}
+
+export function deleteVia(params: DeleteParams) {
+  return deleteVerified(edaApi().pcb_PrimitiveVia, params, '过孔');
 }
 
 // ─── 禁布区 / 铺铜 ───

@@ -111,12 +111,20 @@ const HANDLERS: Record<string, Handler> = {
     return routeTrack(p as any);
   },
   delete_tracks: (p) => deleteTracks(p),
+  delete_tracks_verified: (p) => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定删除走线的目标 PCB');
+    return deleteTracks(p);
+  },
   create_via: (p) => createVia(p as any),
   create_via_verified: (p) => {
     if (typeof p.guard !== 'function') throw new Error('请先指定创建过孔的目标 PCB');
     return createVia(p as any);
   },
   delete_via: (p) => deleteVia(p),
+  delete_via_verified: (p) => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定删除过孔的目标 PCB');
+    return deleteVia(p);
+  },
   create_keepout_rect: (p) => createKeepoutRect(p),
   delete_region: (p) => deleteRegion(p),
   create_pour_rect: (p) => createPourRect(p),

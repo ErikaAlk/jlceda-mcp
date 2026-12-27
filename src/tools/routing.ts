@@ -20,17 +20,10 @@ export function registerRoutingTools(server: any, bridge: BridgeLink) {
     diameter: z.number().finite().positive().describe('过孔外径 (mil)，按 0.2 mil 递增且必须大于钻孔直径'),
   }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'create_via_verified', params));
 
-  server.tool('pcb_delete_tracks', '删除走线', {
-    primitiveIds: z.array(z.string()).describe('走线图元 ID 列表'),
-  }, async ({ primitiveIds }: { primitiveIds: string[] }) => {
-    const data = await bridge.command('delete_tracks', { primitiveIds });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
-
-  server.tool('pcb_delete_via', '删除过孔', {
-    primitiveIds: z.array(z.string()).describe('过孔图元 ID 列表'),
-  }, async ({ primitiveIds }: { primitiveIds: string[] }) => {
-    const data = await bridge.command('delete_via', { primitiveIds });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  for (const [action, label] of [['delete_tracks', '走线'], ['delete_via', '过孔']] as const) {
+    server.tool(`pcb_${action}`, `核对目标 PCB 后批量删除${label}，并检查删除结果`, {
+      documentUuid: z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB'),
+      primitiveIds: z.array(z.string().trim().min(1)).min(1).describe(`${label}图元 ID 列表`),
+    }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, `${action}_verified`, params));
+  }
 }
