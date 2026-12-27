@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode } from '../inventory.js';
+import { batchIdentity, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey } from '../inventory.js';
 import { searchModels, searchNominal } from '../stock-candidates.js';
 import { isLcsc, lcscCode } from '../lcsc.js';
 
@@ -24,6 +24,7 @@ function deviceCode(row: z.infer<typeof supplierFields>) {
 }
 
 const inventoryFilter = z.object({
+  footprint: name.optional().describe('精确匹配库存封装字段，例如 SOT-23，不含 SOT-23-5'),
   nominal: z.object({ cls: z.enum(['R', 'C', 'L', 'XTAL']), value: number.nonnegative() })
     .optional().describe('精确标称值，电阻用 Ω、电容用 F、电感用 H、晶振用 Hz。例如 100nF 填 {"cls":"C","value":1e-7}，需配置 corePath'),
   keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
@@ -35,10 +36,12 @@ const inventoryFilter = z.object({
 const offset = z.number().int().safe().nonnegative().default(0);
 const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
 
-async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
+async function searchStock({ keyword, footprint, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
+  const requestedPackage = footprint && stockKey(footprint);
   const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
   const { items, corePath } = await readStockSnapshot();
   const matches = items.filter(row => {
+    if (requestedPackage && stockKey(row.footprint) !== requestedPackage) return false;
     if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
     if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
     if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
@@ -71,7 +74,7 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     { ...inventoryFilter.shape, minQuantity: z.number().int().positive().safe().default(1),
       limit: z.number().int().min(1).max(5).default(3), offset, libraryUuid: name.optional(), expectedRevision },
     async ({ offset, limit, libraryUuid, minQuantity, expectedRevision, ...filter }) => bridge.withinSession(async () => {
-      if (!filter.keyword && !filter.nominal) throw new Error('请提供库存关键词或标称值');
+      if (!filter.keyword && !filter.nominal && !filter.footprint) throw new Error('请提供库存关键词、封装或标称值');
       const matches = await searchStock({ ...filter, minQuantity: 1 });
       const lookup = stockByCode(matches);
       const codes = [...new Set(matches.map(row => lcscCode(row.lcsc)).filter(Boolean))]
@@ -80,18 +83,39 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
       const revision = inventoryRevision(['devices', libraryUuid, minQuantity, matches], expectedRevision,
         '库存选型结果已变化，请从第一页重新查询');
       const rows = [];
+      const conflictingBatches = [];
       for (const { code, available } of codes.slice(offset, offset + limit)) {
+        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
+        const { models, footprints, conflicts } = batchIdentity(batches);
+        if (conflicts.length) {
+          conflictingBatches.push({ code, conflicts, batches: batches.map(({ mpn, footprint, qty }) => ({ mpn, footprint, qty })) });
+          continue;
+        }
         const found = await bridge.command('device_search', { keyword: code, libraryUuid, limit: 50, page: 1 });
         const entries = supplierFields.extend({ uuid: name, libraryUuid: name, name: z.string(),
           symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
         const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
           deviceCode(entry) === code)
-          .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
-        rows.push({ code, available, devices });
+          .map(({ uuid, libraryUuid, name, symbol, footprint }) => {
+            const label = z.object({ name: z.string().nullish() }).parse(footprint).name;
+            const footprintNameMatches = !label?.trim() || !footprints.length ? null :
+              footprints.every(value => stockKey(value) === stockKey(label));
+            return { device: { uuid, libraryUuid }, name, symbol, footprint, footprintNameMatches };
+          });
+        const review = [];
+        if (!devices.length) review.push('当前检索未找到该料号的完整符号与封装绑定，请按型号核对');
+        if (batches.some(row => !row.footprint.trim())) review.push('部分库存批次未填写封装，请按实物和器件图纸核对');
+        if (devices.some(d => d.footprintNameMatches === false)) review.push('EDA 与库存封装名称不同，请核对尺寸、脚数、间距和方向');
+        if (footprints.length && devices.some(d => d.footprintNameMatches === null)) review.push('EDA 未提供封装名称，请按封装标识核对');
+        rows.push({ code, available, devices, review, models, footprints });
       }
+      const uncoded = matches.filter(row => !lcscCode(row.lcsc));
       return { content: [{ type: 'text', text: JSON.stringify({ revision, total: codes.length,
         nextOffset: offset + limit < codes.length ? offset + limit : null,
-        uncodedBatches: matches.filter(row => !lcscCode(row.lcsc)).length, rows }) }] };
+        conflictingBatches, uncodedBatches: uncoded.length,
+        uncodedPreview: uncoded.slice(0, 5).map(({ name, alias, mpn, footprint, qty }) =>
+          ({ name, alias, mpn, footprint, qty, sufficient: qty >= minQuantity })),
+        rows }) }] };
     }));
   function tool(action: string, description: string, schema: z.ZodRawShape) {
     server.tool(action, description, schema, async params => ({

@@ -108,7 +108,9 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 查询库存与匹配器件
 
-选料时先调用 `inventory_search`，例如 `{"keyword":"0603 10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
+选料时先调用 `inventory_search`，例如 `{"footprint":"0603","keyword":"10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
+
+`inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。相同名称仍需按实物核对尺寸、脚序和手焊空间。
 
 `device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页，数量相同时保留原顺序。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录时 `inventory` 为 `null`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
 
@@ -158,6 +160,12 @@ jlc-bridge/build/jlc-bridge.eext
 核对多页或多个备料视图时，把首次返回的 `revision` 作为后续请求的 `expectedRevision`。每次查询都会重新计算，板数或备料结果发生变化时会提示重新查询。切换 `view` 或修改 `issuesOnly` 时保留版本标识，将 `offset` 重置为 `0`，从新列表的第一行开始读取。
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
+
+`inventory_devices` 的 `models` 和 `footprints` 来自匹配批次，`review` 提示库存封装缺失、器件绑定缺失等情况。`uncodedPreview` 固定展示最多五个缺少有效料号的批次，`sufficient` 按单批数量计算。翻页时不要重复累计。需要全部批次时用 `inventory_search` 查询，按实物和完整订货号核对。
+
+当匹配批次的同一料号出现多个不同的非空型号或封装时，该料号单列在 `conflictingBatches`，逐批显示数量，暂不用于放置。`total` 和 `nextOffset` 按待核对的料号计算，包含这些冲突项。即使 `rows` 为空也应检查下一页。
+
+每个绑定的 `footprintNameMatches` 仅比较 EDA 和已填写的库存封装名称。缺少任一侧名称时为 null。名称不同可能源于尺寸后缀或命名习惯，按实物与封装图核对尺寸、脚数、间距和方向后再放置。
 
 ### 手焊插装检查
 
