@@ -20,8 +20,6 @@ import {
 } from './protocol.js';
 
 const RECONNECT_DELAY_MS = 1_500;
-/** 当 broker 的那个会话退出后，多久尝试一次接管 */
-const ELECTION_RETRY_MS = 5_000;
 
 interface Pending {
   socket: WebSocket;
@@ -73,7 +71,6 @@ export class BridgeLink {
   private edaInfo: EdaPeerInfo | null = null;
   private closed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
-  private electionTimer: NodeJS.Timeout | null = null;
   private readonly port = resolvePort();
 
   constructor(private readonly log: (msg: string) => void = () => {}) {}
@@ -129,7 +126,6 @@ export class BridgeLink {
   async close(): Promise<void> {
     this.closed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.electionTimer) clearInterval(this.electionTimer);
     this.ws?.close();
     this.ws = null;
     this.edaInfo = null;
@@ -151,6 +147,7 @@ export class BridgeLink {
 
   private async doConnect(): Promise<void> {
     if (this.closed) throw new Error('link 已关闭');
+    // 断开后的重连也经过这里，现有连接正常时无需重复监听同一端口。
     await this.electBroker();
     if (this.closed) throw new Error('连接已关闭');
     await this.openSocket();
@@ -167,28 +164,11 @@ export class BridgeLink {
       if (this.closed) return broker.close();
       this.broker = broker;
       this.log('本进程当选 broker');
-      if (this.electionTimer) {
-        clearInterval(this.electionTimer);
-        this.electionTimer = null;
-      }
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EADDRINUSE' && code !== 'EACCES') throw err;
       this.log(`端口 ${this.port} 已有 broker，本进程走客户端模式`);
-      this.scheduleElection();
     }
-  }
-
-  /** 当 broker 的那个进程退出后，端口会空出来，定期回来接管。 */
-  private scheduleElection(): void {
-    if (this.electionTimer || this.closed) return;
-    this.electionTimer = setInterval(() => {
-      if (this.closed || this.broker) return;
-      void this.electBroker().catch(() => {
-        /* 还占着就继续等 */
-      });
-    }, ELECTION_RETRY_MS);
-    this.electionTimer.unref?.();
   }
 
   private openSocket(): Promise<void> {
