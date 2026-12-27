@@ -97,6 +97,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页，数量相同时保留原顺序。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录时 `inventory` 为 `null`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
 
+用 `inventory_bom` 核对当前工程，或传入 `netlist` 离线网表 JSON 原文。例如 `{"boards":5,"issuesOnly":true}` 检查五块板。工具排除明确标为不安装或不加入 BOM 的元件，合并同一立创料号后计算已确认的缺料数量 `confirmedShortage`。无法匹配的需求单列为 `uncheckedQuantity`，这些行的库存和缺口均为 `null`，需要按规格人工核对。查询不会预留或扣减库存。
+
 ### 常用工具
 
 | 组 | 工具 |
@@ -180,7 +182,7 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 
 ### 未发布
 
-新增库存管家只读检索，支持按最低数量筛选。器件库搜索优先显示库存充足的器件。
+新增库存管家只读检索，支持按最低数量筛选。器件库搜索优先显示库存充足的器件，整板核对可按生产数量计算缺料。
 
 增加指定工程窗口、器件库、原理图编辑、布线、覆铜重建和外壳生成。修复半离线客户端连接及错误文档上的 PCB 检查，展开分组的 DRC 结果。
 
