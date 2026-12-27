@@ -20,6 +20,8 @@
 
 用 `pcb_review_solder_access` 按实际焊接面和工具尺寸检查焊盘周围的遮挡。同面焊接时填入器件本体范围 `body`，若 `bodyOverlap` 为 null，逐脚复核本体遮挡。另查焊盘露出面积、高度和夹具。详见[手焊插装检查](../README.md#手焊插装检查)。
 
+对于无圆角且边缘与 PCB 坐标轴平行的矩形贴片焊盘，按实际烙铁头宽度和工艺要求设置 `widthMm`、`minContactMm`。逐方向检查 `contactMm`，结合端头尺寸和阻焊开窗核实可接触长度。
+
 ## 接线端子与排针
 
 分别按装配、插线和返修状态给 `pcb_review_connector_access` 和 `pcb_review_solder_access` 填写 `occupiedZones`。按当前操作面标出配套插头、线束、固定柱和夹具，检查各区域或方向的 `blockedBy`。排查两个插头同时在位时的解锁和退线空间。
