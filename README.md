@@ -146,6 +146,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 丝印检查与避让
 
+`pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
+
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
 冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。

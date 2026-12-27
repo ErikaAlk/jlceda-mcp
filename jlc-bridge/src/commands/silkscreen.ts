@@ -294,6 +294,44 @@ export async function getSilkscreens(params?: SilkQuery): Promise<any> {
   return (await readSilkscreens(params)).result;
 }
 
+export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number }) {
+  if (!params.guard) throw new Error('请指定检查丝印的目标 PCB');
+  const { result } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
+  await params.guard();
+  const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
+  const labels = new Map<string, { primitiveId: string; layer: number; kind: string; parentPrimitiveId?: string }[]>();
+  const normalize = (text: string) => text.normalize('NFKC').trim().toUpperCase();
+  const conflicts = [];
+  const parameters = [];
+  for (const item of result.silkscreens) {
+    const { primitiveId, layer, kind, parentPrimitiveId, text, key, designator } = item;
+    if (item.hasConflict) conflicts.push({ primitiveId, layer, text, locked: item.locked, conflicts: item.conflicts });
+    if (kind === 'attribute' && key !== 'Designator') {
+      if (['Name', 'Value', 'Device', 'Footprint', 'Manufacturer Part', 'Supplier Part'].includes(key)) {
+        parameters.push({ primitiveId, layer, text, key, designator });
+      }
+      continue;
+    }
+    const label = normalize(kind === 'attribute' ? item.value : text);
+    if (!labels.has(label)) labels.set(label, []);
+    labels.get(label)!.push({ primitiveId, layer, kind, parentPrimitiveId });
+  }
+  const missing = [], duplicate = [], detached = [];
+  for (const component of components) {
+    const designator = component.getState_Designator();
+    const primitiveId = component.getState_PrimitiveId();
+    const matches = designator ? labels.get(normalize(designator)) ?? [] : [];
+    const owner = { designator, primitiveId, layer: component.getState_Layer() };
+    if (!matches.length) missing.push(owner);
+    if (matches.length > 1) duplicate.push({ ...owner, matches });
+    if (matches.length && !matches.some(label => label.parentPrimitiveId === primitiveId)) detached.push({ ...owner, matches });
+  }
+  await params.guard();
+  return { componentCount: components.length, textCount: result.totalSilkscreens, padClearance: result.padClearance,
+    missing, duplicate, detached, parameters, conflicts, conflictSummary: result.conflictSummary,
+    review: '核对独立文字、接口标注、极性和首脚。参数仅供精简参考，另查封装图形、阻焊开窗和制造文件。' };
+}
+
 /**
  * 把丝印图元挪到新位置，写回画布。
  * 不调 pcb_PrimitiveString.modify / pcb_PrimitiveAttribute.modify：api.js 里这两个方法调 done() 时没有 await，

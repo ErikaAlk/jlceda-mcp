@@ -41,7 +41,7 @@ import {
   routeTrack,
   selectComponent,
 } from './commands/pcb-edit';
-import { autoSilkscreen, getSilkscreens, moveSilkscreen } from './commands/silkscreen';
+import { autoSilkscreen, getSilkscreens, moveSilkscreen, reviewSilkscreen } from './commands/silkscreen';
 import { getNetlist, getSchematicState, runSchDrc } from './commands/schematic';
 import { assertTarget, designCommands } from './commands/design';
 
@@ -140,6 +140,7 @@ const HANDLERS: Record<string, Handler> = {
 
   // 丝印
   get_silkscreens: (p) => getSilkscreens(p),
+  review_silkscreen: p => reviewSilkscreen(p),
   move_silkscreen: (p) => moveSilkscreen(p as any),
   auto_silkscreen: (p) => autoSilkscreen(p),
   move_silkscreen_checked: p => {
