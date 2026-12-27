@@ -4,10 +4,12 @@
 
 ```powershell
 uv venv --python 3.12 .project/cad
-uv pip install --python .project/cad/Scripts/python.exe cadquery==2.8.0 shapely==2.2.0 trimesh==5.2.6
+uv pip install --python .project/cad/Scripts/python.exe -r tools/mechanical-requirements.txt
 ```
 
 已有对应环境时，可将 MCP 服务的 `JLC_CAD_PYTHON` 指向解释器绝对路径。建模全部在本机进行，无需启动 EDA。
+
+生成后可直接[调用仿真工具](mechanical.md)。用 `mech_clearance` 检查 base.step 和 lid.step，用 `mech_simulate` 分别计算上下盖的载荷响应。assembly.step 用于整体查看。
 
 ## 调用 pcb_create_enclosure
 
