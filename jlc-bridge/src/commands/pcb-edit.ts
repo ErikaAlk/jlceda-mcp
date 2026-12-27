@@ -369,11 +369,7 @@ export async function deleteTracks(params: any): Promise<any> {
   return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
 }
 
-/**
- * 建过孔。
- * holeDiameter 兼容 drill 这个名字 —— MCP 那边的 pcb_create_via 一直传 drill，
- * 而这边只认 holeDiameter，于是钻孔尺寸被静默丢掉、全部按默认 10mil 建。
- */
+/** 创建过孔，钻孔直径支持 holeDiameter 和 drill。 */
 export async function createVia(params: {
   net: string;
   x: number;
@@ -383,6 +379,7 @@ export async function createVia(params: {
   diameter?: number;
   viaType?: number;
   primitiveLock?: boolean;
+  guard?: () => Promise<unknown>;
 }): Promise<any> {
   const api = edaApi();
   if (!api?.pcb_PrimitiveVia?.create) throw new Error('这版 嘉立创EDA 不支持建过孔');
@@ -390,16 +387,27 @@ export async function createVia(params: {
   const net = String(params?.net || '').trim();
   if (!net) throw new Error('需要 net');
 
-  const x = toFinite(params?.x, NaN);
-  const y = toFinite(params?.y, NaN);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('需要 x/y');
+  const { x, y, diameter, viaType, primitiveLock = false } = params;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('过孔坐标必须是有限数字');
+  const holeDiameter = params.holeDiameter ?? params.drill;
+  if (params.drill !== undefined && params.drill !== holeDiameter) throw new Error('两处钻孔直径不一致');
+  if (holeDiameter === undefined || !Number.isFinite(holeDiameter) || holeDiameter <= 0) throw new Error('钻孔直径必须是正数');
+  if (diameter === undefined || !Number.isFinite(diameter) || diameter <= holeDiameter) throw new Error('过孔外径必须大于钻孔直径');
+  // 4.1.140 按 0.1 mil 保存半径，写入前检查直径能否精确表示。
+  for (const [label, value] of [['钻孔直径', holeDiameter], ['过孔外径', diameter]] as const) {
+    const steps = value * 5;
+    if (!Number.isSafeInteger(Math.round(steps))) throw new Error(`${label}超出数值范围`);
+    if (Math.round(steps) > 0 && Math.abs(steps - Math.round(steps)) < 1e-9) continue;
+    const choices = [Math.floor(steps) / 5, Math.ceil(steps) / 5]
+      .filter(d => label === '钻孔直径' ? d > 0 && d * 5 < Math.round(diameter * 5) : d * 5 > Math.round(holeDiameter * 5));
+    const hint = choices.length ? `，相邻可选值为 ${choices.join(' 或 ')} mil` : '，请同时调整钻孔直径和外径';
+    throw new Error(`${label}必须是 0.2 mil 的整数倍${hint}`);
+  }
+  if (Math.round(diameter * 5) <= Math.round(holeDiameter * 5)) throw new Error('过孔外径与钻孔直径至少相差 0.2 mil');
+  if (viaType !== undefined && ![0, 1, 2].includes(viaType)) throw new Error('过孔类型无效');
+  if (typeof primitiveLock !== 'boolean') throw new Error('过孔锁定状态必须是布尔值');
 
-  const holeRaw = params?.holeDiameter ?? params?.drill;
-  const holeDiameter = Math.max(1, toFinite(holeRaw, 10));
-  const diameter = Math.max(holeDiameter + 1, toFinite(params?.diameter, 22));
-  const viaType = Number.isFinite(Number(params?.viaType)) ? Number(params.viaType) : undefined;
-  const primitiveLock = Boolean(params?.primitiveLock);
-
+  if (params.guard) await params.guard();
   const via = await api.pcb_PrimitiveVia.create(
     net,
     x,
@@ -411,15 +419,20 @@ export async function createVia(params: {
     undefined,
     primitiveLock,
   );
-  return {
-    primitiveId: getPrimitiveId(via),
-    net,
-    x,
-    y,
-    holeDiameter,
-    diameter,
-    viaType: viaType ?? null,
-  };
+  const primitiveId = via?.getState_PrimitiveId();
+  if (!primitiveId) throw new Error('创建过孔未返回图元 ID，请检查画布');
+  if (params.guard) await params.guard();
+  const read: IPCB_PrimitiveVia | undefined = await api.pcb_PrimitiveVia.get(primitiveId);
+  if (!read) throw new Error(`未读回过孔 ${primitiveId}，请检查画布`);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.001;
+  if (read.getState_PrimitiveId() !== primitiveId || read.getState_Net() !== net ||
+      !near(read.getState_X(), x) || !near(read.getState_Y(), y) ||
+      !near(read.getState_HoleDiameter(), holeDiameter) || !near(read.getState_Diameter(), diameter) ||
+      read.getState_ViaType() !== (viaType ?? 0) || read.getState_PrimitiveLock() !== primitiveLock) {
+    throw new Error(`过孔读回结果与请求不符，请核对 ${primitiveId}`);
+  }
+  return { primitiveId, net, x: read.getState_X(), y: read.getState_Y(), holeDiameter: read.getState_HoleDiameter(),
+    diameter: read.getState_Diameter(), viaType: read.getState_ViaType(), primitiveLock: read.getState_PrimitiveLock() };
 }
 
 export async function deleteVia(params: any): Promise<any> {

@@ -112,6 +112,10 @@ const HANDLERS: Record<string, Handler> = {
   },
   delete_tracks: (p) => deleteTracks(p),
   create_via: (p) => createVia(p as any),
+  create_via_verified: (p) => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定创建过孔的目标 PCB');
+    return createVia(p as any);
+  },
   delete_via: (p) => deleteVia(p),
   create_keepout_rect: (p) => createKeepoutRect(p),
   delete_region: (p) => deleteRegion(p),
