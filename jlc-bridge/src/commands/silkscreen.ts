@@ -18,6 +18,10 @@ type SilkRow =
   | { kind: 'attribute'; row: IPCB_PrimitiveAttribute; designator: string };
 
 type SilkMove = { x: number; y: number; rotation?: number };
+type PlannedMove = {
+  primitiveId: string; text: string; layer: number;
+  from: Required<SilkMove>; to: Required<SilkMove>;
+};
 
 /** 属性在画布上有没有字。EDA 自己挪属性文字前也是这么判断的（pcb.js 的 modifyAttrPosition） */
 function attributeShowsText(row: IPCB_PrimitiveAttribute): boolean {
@@ -580,6 +584,7 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
 
 /** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
+  expectedMoves?: PlannedMove[];
   preview?: boolean;
   allowedRotations?: number[];
   padClearance?: number;
@@ -639,7 +644,7 @@ export async function autoSilkscreen(params?: {
   );
   const details: any[] = [];
   let moved = 0;
-  const moves: { silk: SilkRow; item: any; move: SilkMove; detail: number }[] = [];
+  const moves: { silk: SilkRow; item: any; move: Required<SilkMove>; detail: number }[] = [];
   let skipped = 0;
 
   const extent = Math.floor(maxRadius / step);
@@ -710,6 +715,20 @@ export async function autoSilkscreen(params?: {
     }
   }
 
+  const proposed: PlannedMove[] = moves.map(({ item, move }) => ({
+    primitiveId: item.primitiveId, text: item.text, layer: item.layer,
+    from: { x: item.x, y: item.y, rotation: item.rotation }, to: move,
+  }));
+  const expected = params?.expectedMoves;
+  if (expected) {
+    const same = (a: Required<SilkMove>, b: Required<SilkMove>) =>
+      a.x === b.x && a.y === b.y && a.rotation === b.rotation;
+    if (expected.length !== proposed.length || proposed.some((actual, i) => {
+      const prior = expected[i];
+      return prior.primitiveId !== actual.primitiveId || prior.text !== actual.text || prior.layer !== actual.layer ||
+        !same(prior.from, actual.from) || !same(prior.to, actual.to);
+    })) throw new Error('位号避让方案已变化，请重新预览并核对位置');
+  }
   if (!params?.preview) {
     for (const { silk, item, move, detail } of moves) {
       const read = await writeMove(silk, item, move, params?.guard);
@@ -726,7 +745,7 @@ export async function autoSilkscreen(params?: {
   const unresolved = final.silkscreens.filter((item: any) => item.hasConflict).map((item: any) => ({
     ...describeItem(item), layer: item.layer, locked: item.locked, conflicts: item.conflicts,
   }));
-  if (params?.preview) return { total: sorted.length, planned: moves.length, moved, skipped, details, currentConflicts: unresolved };
+  if (params?.preview) return { total: sorted.length, planned: moves.length, moves: proposed, moved, skipped, details, currentConflicts: unresolved };
   return { total: sorted.length, moved, improved: moved, skipped, details,
     remainingConflicts: unresolved.length, unresolved };
 }
