@@ -439,9 +439,15 @@ export async function moveSilkscreen(params: {
   if (item.locked) throw new Error('丝印已锁定');
   const { pads } = await collectAllObstacles();
   const minimum = clearance(params.padClearance);
-  checkPads(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation), item.layer, pads, minimum);
+  const boardBox = await getBoardBoundingBox();
+  if (!boardBox) throw new Error('无法核对板框范围，请先检查板框');
+  const checkPosition = (box: Box) => {
+    if (!boxInside(box, boardBox)) throw new Error('丝印外框超出板框范围');
+    checkPads(box, item.layer, pads, minimum);
+  };
+  checkPosition(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation));
   const actual = await writeMove(silk, item, move, params.guard);
-  checkPads(actual.bbox, actual.layer, pads, minimum);
+  checkPosition(actual.bbox);
   return { primitiveId, kind: silk.kind, x: actual.x, y: actual.y, rotation: actual.rotation, bbox: actual.bbox };
 }
 
@@ -524,6 +530,7 @@ export async function autoSilkscreen(params?: {
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
   if (!obstacles) throw new Error('缺少丝印避让所需的障碍物信息');
   const { pads, vias, boardBox } = obstacles;
+  if (items.length && !boardBox) throw new Error('无法核对板框范围，请先检查板框');
 
   const fixedBoxes = new Map<string, Box>();
   const layers = new Map(items.map(item => [item.primitiveId, item.layer]));
