@@ -142,6 +142,10 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
+手焊备件和线端配件在 `inventory_bom` 的 `extras` 中单列，每项填写立创料号 `part`、用途 `purpose` 和整单额外数量 `quantity`。数量不再乘板数。按原料号和候选完成板上分配后，再按输入顺序分配剩余库存。重复料号共享余量，冲突批次需要人工核对。
+
+用 `view: "extras"` 查看各项的 `picks`、`uncovered` 和 `conflicts`。各视图分别返回额外需求 `extraRequired` 与未覆盖数量 `extraUncovered`，不计入板上需求。切换视图或翻页时保持同一份 `extras`。工具只读，不会扣减库存。
+
 排除不装件后，所有待装配元件都需要非空、唯一的位号。位号按大小写无关的方式比较，重复时工具会指出需要核对的位号。
 
 手工装配时调用 `inventory_bom` 并传入 `{"boards":5,"view":"designators"}`，按位号自然排序查看型号、封装、标称值和取料位置。每行列出原料号可取数量 `confirmed`、待核对数量 `pending`、未覆盖数量 `uncovered` 和对应批次 `batches`。加上 `issuesOnly: true` 只看原料号未配齐的位号。

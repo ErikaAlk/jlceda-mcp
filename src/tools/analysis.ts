@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { checkedPcbCommand } from './pcb-target.js';
-import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
+import { batchIdentity, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
 import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
@@ -91,12 +91,18 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
-      view: z.enum(['bom', 'picking', 'uncovered', 'designators']).default('bom')
-        .describe('picking 按库位备料，uncovered 列出未覆盖需求，designators 按位号查取料位置和数量'),
+      extras: z.array(z.object({
+        part: z.string().trim().refine(s => !!lcscCode(s), '请填写完整立创料号'),
+        purpose: z.string().trim().min(1).describe('用途，例如手焊备件、线端配件'),
+        quantity: z.number().int().positive().max(1000000).describe('整单额外数量，不乘板数'),
+      })).min(1).max(200).optional().describe('按输入次序从板上用料分配后的剩余库存取料'),
+      view: z.enum(['bom', 'picking', 'uncovered', 'designators', 'extras']).default('bom')
+        .describe('picking 按库位备料，uncovered 列出未覆盖需求，designators 按位号查取料位置和数量，extras 单列备件和配件'),
       expectedRevision,
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
       if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
+      if (args.view === 'extras' && !args.extras) throw new Error('请在 extras 中填写备件和配件需求');
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
       type Spec = Demand & { footprintUuid: string; manufacturer: string; deviceName: string };
@@ -145,6 +151,23 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       }
       const { picks, surplus } = planPicking(stock, reservations);
       const suggestions = corePath ? await matchStock(corePath, surplus, demands) : undefined;
+      const remaining = surplus.map(({ item, free }, i) => ({ item, free: suggestions ? suggestions.remaining[i] : free }));
+      const extras = args.extras?.map(request => {
+        const part = lcscCode(request.part);
+        const batches = remaining.filter(batch => lcscCode(batch.item.lcsc) === part && batch.free > 0);
+        const { conflicts } = batchIdentity(batches.map(batch => batch.item));
+        let uncovered = request.quantity;
+        const picks = [];
+        if (!conflicts.length) for (const batch of batches) {
+          const quantity = Math.min(batch.free, uncovered);
+          const { location, mpn, footprint } = batch.item;
+          picks.push({ location, mpn, footprint, quantity });
+          batch.free -= quantity;
+          uncovered -= quantity;
+          if (!uncovered) break;
+        }
+        return { ...request, part, picks, uncovered, conflicts };
+      });
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, specs, missing }]) => {
         const designators = specs.map(spec => spec.designator);
@@ -163,7 +186,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => row.shortage === 0),
       ];
-      const revision = inventoryRevision([args.boards, excluded, rows, checked.map(row => groups.get(row.part)!.specs), !!suggestions], args.expectedRevision,
+      const revision = inventoryRevision([args.boards, excluded, rows, checked.map(row => groups.get(row.part)!.specs), !!suggestions, extras], args.expectedRevision,
         '备料结果已变化，请从第一页重新查询，并核对工程、库存及板数');
       const required = (parts.length - excluded) * args.boards;
       const confirmedPickQuantity = checked.reduce((total, row) =>
@@ -172,12 +195,16 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const uncoveredQuantity = required - confirmedPickQuantity - reviewPickQuantity;
       if (uncoveredQuantity < 0) throw new Error('库存分配超过整单需求，请检查备料结果');
       const summary = { ...meta, revision, boards: args.boards, excluded,
+        extraRequired: extras?.reduce((sum, row) => sum + row.quantity, 0),
+        extraUncovered: extras?.reduce((sum, row) => sum + row.uncovered, 0),
         stockConflicts: conflicts && Object.fromEntries(conflicts),
         required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
         uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
+      if (args.view === 'extras' && extras) return result(args.issuesOnly ? extras.filter(row => row.uncovered) : extras,
+        args, { ...summary, view: args.view });
       if (args.view === 'bom') return result(args.issuesOnly ? rows.filter(row => row.shortage !== 0) : rows, args, summary);
       type Allocation = { designator: string; quantity: number };
       const afterCandidates = (index?: number) => {
