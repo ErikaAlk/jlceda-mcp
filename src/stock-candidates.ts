@@ -23,6 +23,51 @@ interface Demand {
   mpn: string;
 }
 
+// 每条边记录剩余数量。反向边允许把先前的候选换到另一批兼容库存。
+interface Edge { to: number; capacity: number; reverse: number }
+function connect(graph: Edge[][], from: number, to: number, capacity: number) {
+  const edge = { to, capacity, reverse: graph[to].length };
+  graph[to].push({ to: from, capacity: 0, reverse: graph[from].length });
+  graph[from].push(edge);
+  return edge;
+}
+
+function allocate(graph: Edge[][], source: number, sink: number) {
+  const level = new Int32Array(graph.length);
+  const next = new Int32Array(graph.length);
+  function send(node: number, quantity: number): number {
+    if (node === sink) return quantity;
+    const edges = graph[node];
+    for (; next[node] < edges.length; next[node]++) {
+      const edge = edges[next[node]];
+      if (!edge.capacity || level[edge.to] !== level[node] + 1) continue;
+      const sent = send(edge.to, Math.min(quantity, edge.capacity));
+      if (sent) {
+        edge.capacity -= sent;
+        graph[edge.to][edge.reverse].capacity += sent;
+        return sent;
+      }
+    }
+    return 0;
+  }
+  for (;;) {
+    level.fill(-1);
+    level[source] = 0;
+    const queue = [source];
+    for (const node of queue) {
+      for (const edge of graph[node]) {
+        if (edge.capacity && level[edge.to] < 0) {
+          level[edge.to] = level[node] + 1;
+          queue.push(edge.to);
+        }
+      }
+    }
+    if (level[sink] < 0) return;
+    next.fill(0);
+    while (send(source, Number.MAX_SAFE_INTEGER)) { /* 用完当前层的路径 */ }
+  }
+}
+
 export function suggestStock(corePath: string, inventory: Stock[], reserved: Map<string, number>,
   demands: Demand[], boards: number) {
   if (!statSync(corePath, { throwIfNoEntry: false })?.isFile()) throw new Error('找不到库存管家的本地匹配模块');
@@ -32,13 +77,13 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
   }
   // 优先满足有明确料号的需求。所有余量只在本次核对中有效。
   const remaining = new Map(reserved);
-  const stock = inventory.map(item => {
+  const stock = inventory.map((item, index) => {
     const code = lcscCode(item.lcsc);
     const required = remaining.get(code) ?? 0;
     const used = Math.min(item.qty, required);
     remaining.set(code, required - used);
     const part = core.normalizePart({ ...item, loadCap: item.load_cap });
-    return { part, item, free: item.qty - used };
+    return { part, item, free: item.qty - used, node: demands.length + index };
   });
 
   const requests = demands.map((demand, index) => {
@@ -61,20 +106,27 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
     return { index, need, candidates };
   });
   requests.sort((a, b) => a.candidates.length - b.candidates.length);
+  const source = demands.length + stock.length;
+  const sink = source + 1;
+  const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
+  for (const batch of stock) connect(graph, batch.node, sink, batch.free);
+  const assignments = requests.map(({ index, need, candidates }) => {
+    connect(graph, source, index, boards);
+    return { index, need, candidates: candidates.map(candidate => ({
+      ...candidate, edge: connect(graph, index, candidate.batch.node, boards),
+    })) };
+  });
+  allocate(graph, source, sink);
   const result = new Map<number, { quantity: number; item: Stock; match: string; review: string[] }[]>();
   let suggestedQuantity = 0;
-  for (const { index, need, candidates } of requests) {
-    let pending = boards;
+  for (const { index, need, candidates } of assignments) {
     const suggestions = [];
-    for (const { batch, sameModel, check } of candidates) {
-      if (!pending) break;
-      const quantity = Math.min(pending, batch.free);
+    for (const { batch, sameModel, check, edge } of candidates) {
+      const quantity = boards - edge.capacity;
       if (!quantity) continue;
       const { item, part } = batch;
       suggestions.push({ quantity, item, match: sameModel ? '同型号' : '同规格',
         review: [...need.warnings, ...part.warnings, ...check.reasons, '请核对封装、引脚和器件额定参数'] });
-      batch.free -= quantity;
-      pending -= quantity;
       suggestedQuantity += quantity;
     }
     result.set(index, suggestions);
