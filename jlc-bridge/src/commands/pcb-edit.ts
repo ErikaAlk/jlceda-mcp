@@ -277,6 +277,7 @@ export async function deleteSelected(): Promise<any> {
 }
 
 export async function createPcbComponent(params: {
+  guard?: () => Promise<unknown>;
   component: { libraryUuid: string; uuid: string };
   layer: number;
   x: number;
@@ -286,10 +287,13 @@ export async function createPcbComponent(params: {
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.create) throw new Error('这版 嘉立创EDA 不支持放置元件');
   const { component, layer, x, y, rotation } = params;
+  readComponentMove(params);
+  if (layer !== 1 && layer !== 2) throw new Error('请指定元件安装面，1 顶面或 2 底面');
   if (!component?.libraryUuid || !component?.uuid) {
     throw new Error('需要 component.libraryUuid 和 component.uuid');
   }
-  const result = await api.pcb_PrimitiveComponent.create(
+  if (params.guard) await params.guard();
+  const result: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.create(
     { libraryUuid: component.libraryUuid, uuid: component.uuid },
     layer,
     x,
@@ -297,10 +301,17 @@ export async function createPcbComponent(params: {
     rotation ?? 0,
     false,
   );
-  return {
-    primitiveId: result?.getState_PrimitiveId?.() || result?.primitiveId || '',
-    designator: result?.getState_Designator?.() || result?.designator || '',
-  };
+  const primitiveId = result?.getState_PrimitiveId();
+  if (!primitiveId) throw new Error('放置后未取得图元编号，请核对画布，避免重复放置');
+  if (params.guard) await params.guard();
+  const row: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.get(primitiveId);
+  if (params.guard) await params.guard();
+  if (!row || row.getState_PrimitiveId() !== primitiveId) throw new Error(`未能读回新元件 ${primitiveId}，请核对画布`);
+  const actual = placement(row);
+  if (row.getState_Layer() !== layer || !samePlacement(actual, { x, y, rotation: rotation ?? 0 })) {
+    throw new Error(`新元件 ${primitiveId} 的安装面、位置或角度与要求不同，请核对画布，避免重复放置`);
+  }
+  return { primitiveId, designator: row.getState_Designator(), layer, ...actual, footprint: row.getState_Footprint() };
 }
 
 // ─── 走线 / 过孔 ───
