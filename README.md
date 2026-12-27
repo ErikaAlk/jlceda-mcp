@@ -90,7 +90,9 @@ jlc-bridge/build/jlc-bridge.eext
 5. 用 `pcb_rebuild_copper` 重建覆铜，`removeIslands: true` 同时关闭保留孤岛。结合 `pcb_run_drc` 和 `pcb_route_stats` 修正连接及间距，检查通过后保存。用 [pcb_create_enclosure](docs/enclosure.md) 输出 STEP、STL。载流、温升和机械配合仍需实测。
 6. 已有 STEP 时可以直接[运行结构仿真](docs/mechanical.md)，无需打开 EDA。用 `mech_status` 核实环境，`mech_inspect` 核对模型尺寸和方向，`mech_clearance` 检查装配。用 `mech_simulate` 计算板件或外壳的固有频率、载荷挠度和扫频响应，用 `mech_snap` 估算卡扣的装入应变和剩余咬合量。修改几何后用新文件复算。
 
-复查连接时，打开原理图页，向 `pcb_verify_nets` 传入同板 PCB 的 `documentUuid`。它会核对引脚和焊盘的网络名称，包括大小写和空网络，列出缺失或重复映射。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
+复查连接时，打开目标 PCB 或同板原理图页，向 `pcb_verify_nets` 传入 PCB 的 `documentUuid`。从 PCB 开始时会打开同板第一张原理图页读取网表，完成后停在目标 PCB。返回的 `pageUuid` 标明读取网表时的图页。工具按位号和引脚编号核对网络名称，包括大小写和空网络，列出映射差异。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
+
+查看 `comparedPads`、`unmappedPads` 和 `unmappedReviewCount`。用 `view: "unmapped"` 分页核对未参与比对的焊盘，坐标单位为 mil。独立无网络非金属化孔单列说明，其他未比对焊盘会使 `verified` 为 false。检查接线焊盘、测试点和固定脚用途，另查 `differences` 中的网络差异数量。
 
 ### 原理图引脚连线
 

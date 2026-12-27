@@ -284,43 +284,32 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       }
       return result(picking, args, { ...summary, view: args.view });
     });
-  server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
+  server.tool('pcb_verify_nets', '从目标 PCB 或同板原理图页开始，按位号和引脚编号逐一核对网络。返回差异，完成后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
+    view: z.enum(['differences', 'unmapped']).default('differences').describe('查看网络差异或没有参与引脚比对的焊盘'),
   }, args => bridge.withinSession(async () => {
-    const context = z.object({
-      projectUuid: z.string().min(1),
-      document: z.object({ uuid: z.string().min(1), documentType: z.number() }),
-      boards: z.array(z.object({
-        pcb: z.object({ uuid: z.string() }).nullish(),
-        schematic: z.object({ page: z.array(z.object({ uuid: z.string() })) }).nullish(),
-      })),
-    });
-    const current = async () => context.parse(await bridge.command('design_context'));
-    const start = await current();
-    const match = start.boards.find(b => b.pcb?.uuid === args.documentUuid);
-    if (start.document.documentType !== 1 ||
-        !match?.schematic?.page.some(p => p.uuid === start.document.uuid)) {
-      throw new Error('请先打开目标 PCB 所属的原理图页');
-    }
-    async function verify(uuid: string) {
-      const now = await current();
-      if (now.projectUuid !== start.projectUuid || now.document.uuid !== uuid) {
-        throw new Error('工程或文档已切换，核对终止');
-      }
-    }
-    const { parts } = await readDesign(bridge);
-    await verify(start.document.uuid);
-    await bridge.command('open_document', { uuid: args.documentUuid });
-    await verify(args.documentUuid);
-    const { pads, totalPads } = z.object({
+    const { projectUuid, pageUuid, netlist, pads, totalPads } = z.object({
+      projectUuid: z.string().min(1), documentUuid: z.literal(args.documentUuid),
+      pageUuid: z.string().min(1), netlist: z.string().min(1),
       totalPads: z.number(),
-      pads: z.array(z.object({ designator: field, padNumber: field, net: field })),
-    }).parse(await bridge.command('get_pads', { limit: Number.MAX_SAFE_INTEGER }));
-    await verify(args.documentUuid);
+      pads: z.array(z.object({ designator: field, padNumber: field, net: field,
+        primitiveId: z.string().min(1), parentPrimitiveId: field, layer: size, x: size, y: size,
+        hole: z.object({ metallization: z.boolean() }).nullable(),
+      })),
+    }).parse(await bridge.command('pcb_net_snapshot', { documentUuid: args.documentUuid }));
+    const { parts } = await readDesign(bridge, netlist);
     if (pads.length !== totalPads || !parts.length || !pads.length) throw new Error('缺少完整网表或焊盘');
     const { pins, issues } = comparePins(parts, pads);
-    return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid,
-      pins, totalPads, verified: issues.length === 0 });
+    const unmapped = pads.filter(p => !p.designator || (!p.padNumber && !p.net)).map(p => {
+      const mechanical = !p.net && !p.parentPrimitiveId && p.hole?.metallization === false;
+      return { ...p, requiresReview: !mechanical, reason: mechanical ? '独立无网络非金属化孔' :
+        !p.designator ? '缺少元件位号，核对接线焊盘或测试点用途' : '缺少焊盘编号和网络，核对机械固定用途' };
+    });
+    const unmappedReviewCount = unmapped.filter(p => p.requiresReview).length;
+    const summary = { projectUuid, documentUuid: args.documentUuid, pageUuid,
+      pins, totalPads, comparedPads: totalPads - unmapped.length, unmappedPads: unmapped.length, unmappedReviewCount,
+      differences: issues.length, view: args.view, verified: issues.length === 0 && !unmappedReviewCount };
+    return args.view === 'unmapped' ? result(unmapped, args, summary) : result(issues, args, summary);
   }));
 
   server.tool('sch_trace_pin', '按位号和引脚号查询同一网络的全部引脚，支持离线网表。', {
