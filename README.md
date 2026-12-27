@@ -165,6 +165,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 全部尺寸按毫米输入。根据加工资料填写设计孔径与最小成品孔径之差 `holeReductionMm`。按孔位和引脚公差填写最大相对偏心 `radialOffsetMm`，另给出最小直径余量 `minClearanceMm`。工具用最小成品孔径减去圆针最大直径或矩形针最大对角线，再减去两倍偏心，得到 `clearanceMm`。检查 `reasons` 和 `uncheckedPads`，槽孔、贴片和非金属化孔均需另行核对。
 
+单排端子或排针可按物理顺序传入连续的 `padNumbers`，并填写针距 `rowPitchMm`。查看 `rowGeometry` 中的相邻焊盘中心距、首尾跨度与引脚跨度。计算时使整排首尾连线的中点重合，逐脚扣除偏离理想位置和孔中心偏移所需的余量。按每行的 `requiredHoleMm` 复核。多排结构、定位柱与安装公差需要结合实物另验。
+
 ### 走线查询
 
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。
