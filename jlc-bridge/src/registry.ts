@@ -42,6 +42,7 @@ import {
   relocateComponent,
   routeTrack,
   selectComponent,
+  inspectSelection,
 } from './commands/pcb-edit';
 import { autoSilkscreen, getSilkscreens, moveSilkscreen, reviewPinLabels, reviewSilkscreen } from './commands/silkscreen';
 import { getNetlist, getSchematicState, runSchDrc } from './commands/schematic';
@@ -137,6 +138,7 @@ const HANDLERS: Record<string, Handler> = {
   relocate_component_with_readback: checkedRelocation,
   preview_relocation: (p) => relocateComponent(p as any, true),
   select_component: (p) => selectComponent(p as any),
+  inspect_selection: p => inspectSelection(p as any),
   delete_selected: () => deleteSelected(),
   create_pcb_component: (p) => createPcbComponent(p as any),
   create_component_verified: p => {

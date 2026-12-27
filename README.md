@@ -32,6 +32,8 @@ npm run build:all
 
 `pcb_batch_move` 在清单外填写 `documentUuid`。写入前检查全组位号、重复项、坐标和锁定状态。逐件移动后读回实际位置，见 `placements`。执行途中发生错误会停止，已移动的元件保留当前位置。重新读取画布后再处理剩余元件。
 
+`pcb_select_component` 按位号替换选区。`pcb_get_selection` 返回当前 PCB 选区的图元编号、类型、锁定状态和可用的位号、网络及图层。锁定状态为 null 时无法确认是否允许编辑。
+
 先用相同参数调用 `pcb_preview_batch_move`。逐件检查 `locked`、`unchanged` 以及各焊盘的 `connections`。预览列出 EDA 返回的连接图元，包含横穿焊盘的线段。另查目标位置间距和铺铜。已布线的器件先用 `pcb_preview_relocation` 复核断线清单。
 
 预览未发现锁定或连接风险时，将返回的 `expectedMoves` 与 `documentUuid` 原样传给 `pcb_batch_move`。执行前重新核对元件编号、安装面、起点、目标和焊盘连接。预览返回 null 时先处理需要复核的元件。

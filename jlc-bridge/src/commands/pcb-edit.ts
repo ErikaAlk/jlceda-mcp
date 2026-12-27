@@ -362,6 +362,32 @@ export async function selectComponent(params: { designator: string; guard: () =>
   return { selected: params.designator, primitiveId: id };
 }
 
+type SelectedPrimitive = IPCB_Primitive & {
+  getState_PrimitiveLock?: () => boolean;
+  getState_Designator?: () => string;
+  getState_Net?: () => string;
+  getState_Layer?: () => number;
+};
+
+export async function inspectSelection(params: { guard: () => Promise<unknown> }) {
+  if (typeof params.guard !== 'function') throw new Error('请先指定读取选区的目标 PCB');
+  const selection = edaApi().pcb_SelectControl;
+  const selected: SelectedPrimitive[] = await selection.getAllSelectedPrimitives();
+  const rows = selected.map(row => ({
+    primitiveId: row.getState_PrimitiveId(), type: row.getState_PrimitiveType(),
+    locked: row.getState_PrimitiveLock?.() ?? null, designator: row.getState_Designator?.(),
+    net: row.getState_Net?.(), layer: row.getState_Layer?.(),
+  }));
+  const ids: string[] = await selection.getAllSelectedPrimitives_PrimitiveId();
+  await params.guard();
+  const known = new Set(rows.map(row => row.primitiveId));
+  if (known.size !== rows.length || new Set(ids).size !== ids.length ||
+      ids.length !== rows.length || ids.some(id => !id || !known.has(id))) {
+    throw new Error('选区已变化或存在无法识别的图元，请重新选择');
+  }
+  return { count: rows.length, primitiveIds: ids, rows };
+}
+
 export async function deleteSelected(): Promise<any> {
   const api = edaApi();
   if (!api?.pcb_SelectControl?.deleteSelected) throw new Error('这版 嘉立创EDA 不支持删除选中项');

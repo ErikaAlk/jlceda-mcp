@@ -42,6 +42,10 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
     documentUuid: move.shape.documentUuid, designator: move.shape.designator,
   }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'select_component', params));
 
+  server.tool('pcb_get_selection', '只读核对当前 PCB 选中的图元编号、类型和锁定状态', {
+    documentUuid: move.shape.documentUuid,
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'inspect_selection', params));
+
   server.tool('pcb_delete_selected', '删除当前选中的对象', {}, async () => {
     const data = await bridge.command('delete_selected');
     return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
