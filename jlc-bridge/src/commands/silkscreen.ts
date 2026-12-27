@@ -252,7 +252,7 @@ async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
   return { perSilk, pads, vias, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
 }
 
-type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number; padClearance?: number };
+type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number; offset?: number; padClearance?: number };
 
 /** 查丝印，连同每条丝印的图元对象一起给出（自动避让要拿它写回画布） */
 async function readSilkscreens(params?: SilkQuery): Promise<{
@@ -263,20 +263,25 @@ async function readSilkscreens(params?: SilkQuery): Promise<{
   const rows = await collectSilkscreenRows();
   const selectedSet = await getSelectedPrimitiveIdSet();
   const limit = Math.max(1, Math.floor(toFinite(params?.limit, rows.length)));
+  const offset = params?.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('丝印起始位置需要非负整数');
+  const paging = (matchedSilkscreens: number) => ({
+    offset, matchedSilkscreens, nextOffset: offset + limit < matchedSilkscreens ? offset + limit : null,
+  });
+  const check = params?.includeConflicts || params?.onlyConflicted;
 
   const silkscreens: any[] = [];
   const rowsById = new Map<string, SilkRow>();
-  for (const row of rows) {
+  for (const row of check ? rows : rows.slice(offset, offset + limit)) {
     const item = await buildSilkscreenItem(row, selectedSet);
     silkscreens.push(item);
     rowsById.set(item.primitiveId, row);
   }
 
-  if (!params?.includeConflicts && !params?.onlyConflicted) {
+  if (!check) {
     const result = {
-      totalSilkscreens: silkscreens.length,
-      returnedSilkscreens: Math.min(limit, silkscreens.length),
-      silkscreens: silkscreens.slice(0, limit),
+      ...paging(rows.length), totalSilkscreens: rows.length,
+      returnedSilkscreens: silkscreens.length, silkscreens,
     };
     return { result, rowsById };
   }
@@ -285,14 +290,18 @@ async function readSilkscreens(params?: SilkQuery): Promise<{
   const conflictResult = await detectConflicts(silkscreens, padClearance);
   const onlyConflicted = Boolean(params?.onlyConflicted);
   const output = [];
+  let matched = 0;
   for (const item of silkscreens) {
     const conflicts = conflictResult.perSilk.get(item.primitiveId) || [];
+    if (onlyConflicted && !conflicts.length) continue;
+    matched++;
+    if (matched <= offset || output.length >= limit) continue;
     const next = { ...item, hasConflict: conflicts.length > 0, conflicts, conflictCount: conflicts.length };
-    if (output.length < limit && (!onlyConflicted || next.hasConflict)) output.push(next);
+    output.push(next);
   }
 
   const result = {
-    totalSilkscreens: silkscreens.length,
+    ...paging(matched), totalSilkscreens: silkscreens.length,
     returnedSilkscreens: output.length,
     conflictSummary: conflictResult.stats, padClearance,
     boardBox: conflictResult.boardBox || null,

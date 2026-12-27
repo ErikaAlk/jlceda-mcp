@@ -171,7 +171,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
-冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
+`pcb_get_silkscreens` 也可传入 `offset` 和 `limit`，按 `nextOffset` 继续查询。`matchedSilkscreens` 统计筛选后的文字总数。冲突检查始终使用整板的可见文字，其他页面的文字仍作为避让对象。
 
 指定 `documentUuid` 后，用 `pcb_preview_silkscreen` 只读预览位号避让。`planned` 是建议移动数量，`details` 列出图层、原位置、建议位置和外框，`currentConflicts` 保留当前画布上的冲突。检查位号与元件的对应关系后，用相同参数调用 `pcb_auto_silkscreen`。执行时会根据当时的画布重新计算。
 

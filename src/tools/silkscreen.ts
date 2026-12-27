@@ -96,12 +96,16 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
 
   server.tool('pcb_get_silkscreens', '查询丝印文字，可顺带检测压焊盘/出板框/互相重叠', {
     documentUuid, padClearance,
+    limit: z.number().int().min(1).max(10000).optional().describe('每页文字数量，省略时返回全部匹配项'),
+    offset: z.number().int().safe().nonnegative().default(0).describe('筛选后跳过的文字数量'),
     includeConflicts: z.boolean().optional().describe('是否一并返回冲突检测结果'),
     onlyConflicted: z.boolean().optional().describe('只返回有冲突的（隐含开启检测）'),
   }, async (params: Record<string, unknown>) => {
     const reply = await checkedPcbCommand(bridge, 'get_silkscreens_checked', params);
+    const result = JSON.parse(reply.content[0].text);
+    if (result.offset !== params.offset) throw new Error('请更新扩展以支持丝印分页');
     if ((params.includeConflicts || params.onlyConflicted) &&
-        JSON.parse(reply.content[0].text).padClearance !== params.padClearance) throw new Error('请更新扩展以核对焊盘间距');
+        result.padClearance !== params.padClearance) throw new Error('请更新扩展以核对焊盘间距');
     return reply;
   });
 }
