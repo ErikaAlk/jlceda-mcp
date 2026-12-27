@@ -166,6 +166,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 传入 `minFontSize` 和 `minLineWidth`（mil）可检查字号和笔画设置。`typography` 列出低于要求或需要复核阅读方向的文字。最终字形尺寸与笔画还需核对制造文件。
 
+`oppositeSide` 列出关联位号只显示在元件背面的情况。请根据装配方向判断是否需要补充标注。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。

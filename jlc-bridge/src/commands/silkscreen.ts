@@ -327,7 +327,7 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
     if (!labels.has(label)) labels.set(label, []);
     labels.get(label)!.push({ primitiveId, layer, kind, parentPrimitiveId });
   }
-  const missing = [], duplicate = [], detached = [];
+  const missing = [], duplicate = [], detached = [], oppositeSide = [];
   for (const component of components) {
     const designator = component.getState_Designator();
     const primitiveId = component.getState_PrimitiveId();
@@ -335,11 +335,16 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
     const owner = { designator, primitiveId, layer: component.getState_Layer() };
     if (!matches.length) missing.push(owner);
     if (matches.length > 1) duplicate.push({ ...owner, matches });
-    if (matches.length && !matches.some(label => label.parentPrimitiveId === primitiveId)) detached.push({ ...owner, matches });
+    const attached = matches.filter(label => label.parentPrimitiveId === primitiveId);
+    if (matches.length && !attached.length) detached.push({ ...owner, matches });
+    const expectedLayer = owner.layer === 1 ? 3 : owner.layer === 2 ? 4 : undefined;
+    if (expectedLayer && attached.length && !attached.some(label => label.layer === expectedLayer)) {
+      oppositeSide.push({ ...owner, matches: attached });
+    }
   }
   await params.guard();
   return { componentCount: components.length, textCount: result.totalSilkscreens, padClearance: result.padClearance,
-    missing, duplicate, detached, parameters, typography, conflicts, conflictSummary: result.conflictSummary,
+    missing, duplicate, detached, oppositeSide, parameters, typography, conflicts, conflictSummary: result.conflictSummary,
     minFontSize: params.minFontSize, minLineWidth: params.minLineWidth,
     review: '核对独立文字、接口标注、极性和首脚。参数仅供精简参考，另查封装图形、阻焊开窗和制造文件。' };
 }
