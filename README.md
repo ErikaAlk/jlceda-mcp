@@ -183,6 +183,12 @@ jlc-bridge/build/jlc-bridge.eext
 
 单排端子或排针可按物理顺序传入连续的 `padNumbers`，并填写针距 `rowPitchMm`。查看 `rowGeometry` 中的相邻焊盘中心距、首尾跨度与引脚跨度。计算时使整排首尾连线的中点重合，逐脚扣除偏离理想位置和孔中心偏移所需的余量。按每行的 `requiredHoleMm` 复核。多排结构、定位柱与安装公差需要结合实物另验。
 
+等距矩形阵列使用 `grid` 和 `rowPitchMm`，省略 `padNumbers`。例如两排各三脚可按实物给出 `{"rowPitchMm":2.54,"grid":{"spacingMm":2.54,"rows":[["1","3","5"],["2","4","6"]]}}`。每排按相同方向列出连续引脚。`spacingMm` 为两排中心线间距。所有引脚共用首排方向和首末对角的中点，逐孔扣除偏差。`gridGeometry` 返回方向和按首末排投影估算的平均排距。脚序、镜像、防反插和定位柱另行核对。
+
+按独立图纸填写 `grid.orientation`。例如 `{"view":"top","nextRow":"left"}` 表示从板顶观察，沿第一排给定的脚号顺序看，第二排位于左侧。从板底观察时使用 `bottom` 并按该视角确定左右。`orientationMatches` 为 null 时尚未检查镜像。旋转 180° 不会改变左右关系，仍需核对首脚、键位、出线方向与网络。
+
+单排和多排均可用 `rowDirection` 检查装反。按安装图填写首排首脚到末脚的 `angleDeg` 和允许偏差 `toleranceDeg`。角度统一采用 PCB 顶视坐标，正 X 轴为 0°，逆时针为正，底面器件也先换算成顶视角度。结果给出最小角度差 `deviationDeg`。
+
 按有效脚长和截面分组，传入 `projection` 核对焊脚伸出量。`lead` 为从安装侧板面到脚尖的长度，需扣除垫高，`board` 为成品板厚，`allowed` 为满足手焊和背面空间要求的伸出范围。三项均用 `{min, max}` 给出毫米上下限。`leadProjection` 用最短脚减最厚板、最长脚减最薄板，分别检查能否露出足够长度、是否超出背面空间。另查焊点高度和剪脚工具空间。
 
 ### 手焊工具空间

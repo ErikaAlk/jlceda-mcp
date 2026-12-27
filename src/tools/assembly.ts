@@ -72,14 +72,30 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
   server.tool('pcb_review_insertion', '只读核对端子和排针的圆孔插装余量，按最大引脚截面和最小成品孔计算。尺寸单位为毫米。', {
     documentUuid: name, designator: name.describe('端子或排针位号'),
     padNumbers: z.array(name).min(1).optional().describe('相同截面的引脚编号，省略时逐项检查全部焊盘'),
-    rowPitchMm: size.optional().describe('单排引脚的标称间距，须按实物顺序提供至少两个连续的 padNumbers'),
+    rowPitchMm: size.optional().describe('每排相邻引脚的标称间距，单排按顺序提供至少两个连续的 padNumbers'),
+    rowDirection: z.object({
+      angleDeg: z.number().finite().describe('从 PCB 顶面看，首排首脚指向末脚的角度，+X 为 0°，逆时针为正'),
+      toleranceDeg: allowance.max(90).describe('允许的最大方向偏差，单位为度'),
+    }).optional().describe('根据安装图核对排针朝向，需填写 rowPitchMm'),
+    grid: z.object({
+      rows: z.array(z.array(name).min(2)).min(2).describe('按物理次序列出等长各排，同一列的脚号放在相同位置'),
+      spacingMm: size.describe('相邻两排中心线间距 (mm)'),
+      orientation: z.object({
+        view: z.enum(['top', 'bottom']).describe('图纸观察面，顶面或底面'),
+        nextRow: z.enum(['left', 'right']).describe('沿首排给出的脚号顺序看，下一排应在左侧还是右侧'),
+      }).optional().describe('从独立的接线图或器件图纸核对排布方向'),
+    }).optional().describe('多排矩形阵列，须同时填写 rowPitchMm，省略 padNumbers'),
     pin: pin.describe('圆针填最大直径，矩形针填最大宽度、厚度，方针两项相同'),
     holeReductionMm: allowance.describe('设计孔径到最小成品孔径的最大减小量，按板厂资料填写'),
     radialOffsetMm: allowance.describe('孔与引脚中心最大相对偏差，包含孔位和引脚位置公差'),
     minClearanceMm: allowance.describe('考虑偏差后要求的最小直径余量'),
     projection: projection.optional().describe('核对本组引脚伸出量，按实际安装状态填写'),
   }, async args => {
-    const { documentUuid, designator, padNumbers, pin, rowPitchMm } = args;
+    const { documentUuid, designator, grid, pin, rowPitchMm } = args;
+    if (args.rowDirection && !rowPitchMm) throw new Error('核对排针朝向需要指定 rowPitchMm 和引脚顺序');
+    if (grid && (!rowPitchMm || args.padNumbers)) throw new Error('多排检查需要 rowPitchMm 和 grid，请省略 padNumbers');
+    if (grid && grid.rows.some(row => row.length !== grid.rows[0].length)) throw new Error('矩形阵列各排的引脚数量必须相同');
+    const padNumbers = grid ? grid.rows.flat() : args.padNumbers;
     const leadProjection = args.projection && reviewProjection(args.projection);
     if (rowPitchMm && (!padNumbers || padNumbers.length < 2)) throw new Error('检查排距时需按物理顺序提供至少两个连续引脚');
     const reply = await checkedPcbCommand(bridge, 'get_pads_checked', { documentUuid, designator });
@@ -95,28 +111,52 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     const pinDiameterMm = pin.shape === 'round' ? pin.maxDiameterMm : Math.hypot(pin.maxWidthMm, pin.maxThicknessMm);
     const requiredHoleMm = pinDiameterMm + args.holeReductionMm + 2 * args.radialOffsetMm + args.minClearanceMm;
     if (!Number.isFinite(requiredHoleMm)) throw new Error('请核对引脚尺寸及公差');
-    // 以首尾焊盘连线为排针方向，中心重合。孔偏移用模长计入保守估计。
-    const first = selected[0], last = selected[selected.length - 1];
+    // 以首排两端确定方向，整个阵列共用一个中心和一组坐标轴。
+    const columns = grid ? grid.rows[0].length : selected.length;
+    const first = selected[0], last = selected[columns - 1];
     const dx = last.x - first.x, dy = last.y - first.y;
     const span = Math.hypot(dx, dy);
     if (rowPitchMm && !span) throw new Error('首尾焊盘重合，无法确定引脚排列方向');
-    const rowGeometry = rowPitchMm && {
+    const angleDeg = Math.atan2(dy, dx) * 180 / Math.PI;
+    const delta = args.rowDirection ? Math.abs(angleDeg - args.rowDirection.angleDeg % 360) % 360 : 0;
+    const deviationDeg = Math.min(delta, 360 - delta);
+    const rowDirection = args.rowDirection && {
+      expectedDeg: args.rowDirection.angleDeg, toleranceDeg: args.rowDirection.toleranceDeg,
+      measuredDeg: angleDeg, deviationDeg, matches: deviationDeg <= args.rowDirection.toleranceDeg + 1e-10,
+    };
+    const rowGeometry = !grid && rowPitchMm ? {
       rowPitchMm, padSpanMm: span * 0.0254, pinSpanMm: (selected.length - 1) * rowPitchMm,
       adjacentMm: selected.slice(1).map((p, i) => Math.hypot(p.x - selected[i].x, p.y - selected[i].y) * 0.0254),
+    } : undefined;
+    const far = selected[selected.length - 1];
+    const cross = dx * (far.y - first.y) - dy * (far.x - first.x);
+    if (grid && !cross) throw new Error('无法确定行间方向，请核对首排与末排的脚号');
+    const orientation = grid?.orientation;
+    const observed = (orientation?.view === 'bottom' ? -cross : cross) > 0 ? 'left' : 'right';
+    const orientationMatches = orientation ? observed === orientation.nextRow : null;
+    const gridGeometry = grid && {
+      ...grid, rowPitchMm, columnCount: columns,
+      measuredSpacingMm: Math.abs(cross) * 0.0254 / span / (grid.rows.length - 1),
+      view: orientation?.view ?? 'top', observed, orientationMatches,
+      direction: observed === 'left' ? '沿首排首脚到末脚方向的左侧' : '沿首排首脚到末脚方向的右侧',
     };
+    const cx = (first.x + far.x) / 2, cy = (first.y + far.y) / 2;
     const rows = selected.map(({ primitiveId, padNumber, net, hole, x, y }, i) => {
       const reasons = [];
       const pad = { primitiveId, padNumber, net };
       if (!hole) return { ...pad, reasons: ['无钻孔，请核对是否为贴片焊盘'] };
+      if (orientationMatches === false) reasons.push('排布方向与图纸不符，请核对观察面和镜像脚序');
+      if (rowDirection && !rowDirection.matches) reasons.push('首排方向与安装图不符，请核对首脚和出线方向');
       if (leadProjection) reasons.push(...leadProjection.reasons);
       if (!hole.metallization) reasons.push('非金属化孔，请核对用途和电气连接');
       if (hole.shape !== 'ROUND') return { ...pad, reasons: [...reasons, '槽孔需要按长轴、短轴和方向单独核对'] };
       const designHoleMm = hole.diameter * 0.0254;
       const minFinishedHoleMm = designHoleMm - args.holeReductionMm;
-      const along = rowPitchMm ? (i - (selected.length - 1) / 2) * rowPitchMm : 0;
+      const along = rowPitchMm ? (i % columns - (columns - 1) / 2) * rowPitchMm : 0;
+      const across = grid ? (Math.floor(i / columns) - (grid.rows.length - 1) / 2) * grid.spacingMm * Math.sign(cross) : 0;
       const rowOffsetMm = rowPitchMm ? Math.hypot(
-        (x - first.x - dx / 2) * 0.0254 - along * dx / span,
-        (y - first.y - dy / 2) * 0.0254 - along * dy / span,
+        (x - cx) * 0.0254 - (along * dx - across * dy) / span,
+        (y - cy) * 0.0254 - (along * dy + across * dx) / span,
       ) : 0;
       const holeOffsetMm = rowPitchMm ? Math.hypot(hole.offsetX, hole.offsetY) * 0.0254 : 0;
       const extra = 2 * (rowOffsetMm + holeOffsetMm);
@@ -127,11 +167,13 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
         rowOffsetMm, holeOffsetMm, requiredHoleMm: requiredHoleMm + extra };
     });
     const result = { projectUuid: data.projectUuid, documentUuid, designator, pinDiameterMm, requiredHoleMm,
-      rows, rowGeometry, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
+      rows, rowGeometry, gridGeometry, rowDirection, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
       uncheckedPads: data.pads.filter(p => !selected.includes(p)).map(p => p.padNumber),
-      note: (rowGeometry ? '单排居中估算，孔偏移按最不利方向计入。' : '另查整排孔距。') +
+      note: (grid && !orientation ? '未提供图纸方向，尚未检查镜像脚序。' : '') +
+        (grid ? '按首排方向与对角中心估算矩形阵列，孔偏移按最不利方向计入。' :
+        rowGeometry ? '单排居中估算，孔偏移按最不利方向计入。' : '另查整排孔距。') +
         (leadProjection ? '伸出量按板厚和有效引脚长度的极限组合估算。' : '尚未检查板厚和焊脚伸出量。') +
-        '另查多排配合、焊点高度和工具空间，需实物试装。' };
+        '另查首脚方向、未检查的定位结构、焊点高度和工具空间，需实物试装。' };
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   });
 }
