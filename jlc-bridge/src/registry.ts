@@ -37,6 +37,7 @@ import {
   listDifferentialPairs,
   listEqualLengthGroups,
   moveComponent,
+  batchMove,
   openDocument,
   relocateComponent,
   routeTrack,
@@ -129,6 +130,8 @@ const HANDLERS: Record<string, Handler> = {
 
   // PCB 写
   move_component: (p) => moveComponent(p as any),
+  batch_move_verified: p => batchMove(p as any),
+  preview_batch_move: p => batchMove(p as any, true),
   relocate_component: (p) => relocateComponent(p as any),
   relocate_component_verified: checkedRelocation,
   relocate_component_with_readback: checkedRelocation,
@@ -136,6 +139,10 @@ const HANDLERS: Record<string, Handler> = {
   select_component: (p) => selectComponent(p as any),
   delete_selected: () => deleteSelected(),
   create_pcb_component: (p) => createPcbComponent(p as any),
+  create_component_verified: p => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定放置元件的目标 PCB');
+    return createPcbComponent(p as any);
+  },
   route_track: (p) => routeTrack(p as any),
   route_track_verified: (p) => {
     if (typeof p.guard !== 'function') throw new Error('请先指定布线目标 PCB');

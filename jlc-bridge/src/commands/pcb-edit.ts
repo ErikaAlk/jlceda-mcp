@@ -80,7 +80,7 @@ async function writeComponentMove(
   // getAll 给的对象本来就是异步模式。同步模式下 reset() 和 setState_* 每改一个字段都会调一次 done()，同样不 await
   row.toAsync();
   await row.reset();
-  if (expected && (row.getState_Designator() !== designator || !samePlacement(placement(row), expected))) {
+  if (row.getState_Designator() !== designator || (expected && !samePlacement(placement(row), expected))) {
     throw new Error('元件位号、位置或角度已改变，请重新预览');
   }
   if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
@@ -105,8 +105,94 @@ export async function moveComponent(params: {
 }): Promise<any> {
   const move = readComponentMove(params);
   const { row } = await findComponentRow(params.designator);
-  const rotation = await writeComponentMove(params.designator, row, move, params.guard);
-  return { moved: params.designator, x: move.x, y: move.y, rotation };
+  return moveKnown(row, params, move);
+}
+
+async function moveKnown(row: IPCB_PrimitiveComponent, params: {
+  designator: string; guard?: () => Promise<unknown>;
+}, move: ComponentMove) {
+  const primitiveId = row.getState_PrimitiveId();
+  const before = placement(row);
+  const layer = row.getState_Layer();
+  await writeComponentMove(params.designator, row, move, params.guard, before);
+  if (params.guard) await params.guard();
+  const read: IPCB_PrimitiveComponent | undefined = await edaApi().pcb_PrimitiveComponent.get(primitiveId);
+  if (params.guard) await params.guard();
+  if (!read || read.getState_PrimitiveId() !== primitiveId || read.getState_Designator() !== params.designator ||
+      read.getState_Layer() !== layer || !samePlacement(placement(read), { ...move, rotation: move.rotation ?? before.rotation })) {
+    throw new Error(`无法确认 ${params.designator} 的移动结果，请核对画布`);
+  }
+  return { moved: params.designator, primitiveId, layer, ...placement(read) };
+}
+
+export async function batchMove(params: {
+  moves: (ComponentMove & { designator: string })[];
+  expectedMoves?: { designator: string; primitiveId: string; from: Placement; to: Placement; layer: number }[];
+  guard: () => Promise<unknown>;
+}, preview = false) {
+  if (typeof params.guard !== 'function' || !params.moves?.length) throw new Error('请指定目标 PCB 和移动清单');
+  const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
+  const index = new Map<string, IPCB_PrimitiveComponent[]>();
+  for (const row of components) {
+    const key = row.getState_Designator();
+    if (!key) continue;
+    const group = index.get(key) ?? [];
+    group.push(row);
+    index.set(key, group);
+  }
+  const seen = new Set<string>();
+  const plan = params.moves.map(item => {
+    const { designator } = item;
+    if (!designator?.trim() || seen.has(designator)) throw new Error(`位号为空或重复：${designator}`);
+    seen.add(designator);
+    const rows = index.get(designator);
+    if (rows?.length !== 1) throw new Error(`元件 ${designator} 不存在或位号不唯一`);
+    const [row] = rows;
+    if (!preview && row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
+    placement(row);
+    return { row, designator, move: readComponentMove(item) };
+  });
+  if (preview || params.expectedMoves) {
+    const rows = [];
+    for (const { row, designator, move } of plan) {
+      await params.guard();
+      const from = placement(row);
+      const to = { ...move, rotation: move.rotation ?? from.rotation };
+      const unchanged = samePlacement(from, to);
+      const primitiveId = row.getState_PrimitiveId();
+      const connections = [];
+      if (!unchanged) {
+        const pins: IPCB_PrimitiveComponentPad[] | undefined =
+          await edaApi().pcb_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId);
+        for (const pin of pins ?? []) {
+          const items = await pin.getConnectedPrimitives(false);
+          if (items.length) connections.push({
+            padId: pin.getState_PrimitiveId(), net: pin.getState_Net(),
+            items: items.map(item => ({ id: item.getState_PrimitiveId(), type: item.getState_PrimitiveType() })),
+          });
+        }
+      }
+      rows.push({ designator, primitiveId, layer: row.getState_Layer(), from, to, unchanged, locked: row.getState_PrimitiveLock(), connections });
+    }
+    await params.guard();
+    const reviewCount = rows.filter(row => row.locked || row.connections.length).length;
+    const expectedMoves = rows.map(({ designator, primitiveId, layer, from, to }) => ({ designator, primitiveId, layer, from, to }));
+    if (preview) return { rows, reviewCount, expectedMoves: reviewCount ? null : expectedMoves,
+      note: '连接按焊盘列出，包含穿过焊盘的走线。另查目标位置间距、板边和铺铜。' };
+    if (reviewCount) throw new Error('存在锁定或已连接的元件，请重新预览并单独复核');
+    const expected = params.expectedMoves;
+    if (!expected || expected.length !== rows.length || rows.some((row, i) => {
+      const prior = expected[i];
+      return row.primitiveId !== prior.primitiveId || row.designator !== prior.designator ||
+        row.layer !== prior.layer || !samePlacement(row.from, prior.from) || !samePlacement(row.to, prior.to);
+    })) throw new Error('元件或移动方案已变化，请重新预览');
+  }
+  const placements = [];
+  for (const { row, designator, move } of plan) {
+    await params.guard();
+    placements.push(await moveKnown(row, { designator, guard: params.guard }, move));
+  }
+  return { success: placements.map(p => p.moved), failed: [], placements };
 }
 
 /**
@@ -277,6 +363,7 @@ export async function deleteSelected(): Promise<any> {
 }
 
 export async function createPcbComponent(params: {
+  guard?: () => Promise<unknown>;
   component: { libraryUuid: string; uuid: string };
   layer: number;
   x: number;
@@ -286,10 +373,13 @@ export async function createPcbComponent(params: {
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.create) throw new Error('这版 嘉立创EDA 不支持放置元件');
   const { component, layer, x, y, rotation } = params;
+  readComponentMove(params);
+  if (layer !== 1 && layer !== 2) throw new Error('请指定元件安装面，1 顶面或 2 底面');
   if (!component?.libraryUuid || !component?.uuid) {
     throw new Error('需要 component.libraryUuid 和 component.uuid');
   }
-  const result = await api.pcb_PrimitiveComponent.create(
+  if (params.guard) await params.guard();
+  const result: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.create(
     { libraryUuid: component.libraryUuid, uuid: component.uuid },
     layer,
     x,
@@ -297,10 +387,17 @@ export async function createPcbComponent(params: {
     rotation ?? 0,
     false,
   );
-  return {
-    primitiveId: result?.getState_PrimitiveId?.() || result?.primitiveId || '',
-    designator: result?.getState_Designator?.() || result?.designator || '',
-  };
+  const primitiveId = result?.getState_PrimitiveId();
+  if (!primitiveId) throw new Error('放置后未取得图元编号，请核对画布，避免重复放置');
+  if (params.guard) await params.guard();
+  const row: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.get(primitiveId);
+  if (params.guard) await params.guard();
+  if (!row || row.getState_PrimitiveId() !== primitiveId) throw new Error(`未能读回新元件 ${primitiveId}，请核对画布`);
+  const actual = placement(row);
+  if (row.getState_Layer() !== layer || !samePlacement(actual, { x, y, rotation: rotation ?? 0 })) {
+    throw new Error(`新元件 ${primitiveId} 的安装面、位置或角度与要求不同，请核对画布，避免重复放置`);
+  }
+  return { primitiveId, designator: row.getState_Designator(), layer, ...actual, footprint: row.getState_Footprint() };
 }
 
 // ─── 走线 / 过孔 ───
