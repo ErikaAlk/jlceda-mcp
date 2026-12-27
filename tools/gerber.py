@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from dataclasses import replace
 from io import BytesIO
 from itertools import groupby
@@ -9,6 +10,7 @@ import sys
 import warnings
 
 from gerbonara import GerberFile
+from gerbonara.excellon import ExcellonFile
 from gerbonara.apertures import CircleAperture, RectangleAperture
 from gerbonara.graphic_objects import Arc as ArcObject, Flash, Line
 from gerbonara.graphic_primitives import Arc, Circle
@@ -59,14 +61,65 @@ def object_area(obj, suffix):
     return area, count
 
 
-def layer(archive, suffix):
+def read_layer(archive, suffix):
     files = [f for f in archive.infolist() if PurePosixPath(f.filename).suffix.upper() == suffix]
     if len(files) != 1 or files[0].file_size > 32 * 1024**2:
         raise ValueError(f'{suffix} 层缺失、重复或超过 32 MiB')
     data = archive.read(files[0]).decode('utf-8-sig')
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        gerber = GerberFile.from_string(data)
+        return GerberFile.from_string(data)
+
+
+def board_outline(gerber):
+    paths = []
+    for obj in gerber.objects:
+        if not obj.polarity_dark or not isinstance(obj, (Line, ArcObject)):
+            raise ValueError('板框层包含无法解释为切割中心线的图形')
+        curve = obj.converted(MM)
+        points = [curve.p1, curve.p2]
+        if isinstance(curve, ArcObject):
+            segments = curve.approximate(ERROR_MM, MM)
+            if not segments or hypot(segments[-1].x2 - curve.x2, segments[-1].y2 - curve.y2) > ERROR_MM:
+                raise ValueError('板框圆弧终点与圆心或半径不符')
+            points = [curve.p1, *(s.p2 for s in segments[:-1]), curve.p2]
+        paths.append(geo.LineString(points))
+    faces, cuts, dangles, invalid = geo.polygonize_full(paths)
+    if faces.is_empty or not (cuts.is_empty and dangles.is_empty and invalid.is_empty):
+        raise ValueError('板框轮廓未闭合或存在多余线段')
+    lines = geo.MultiLineString(paths)
+    if not lines.is_simple:
+        raise ValueError('板框线段相交或重复')
+    board = geo.build_area(lines)
+    if board.is_empty or not board.is_valid:
+        raise ValueError('无法确定有效板框')
+    return board
+
+
+def check_edges(ink, board, minimum):
+    if ink.is_empty:
+        return dict(status='丝印为空', issueCount=0, issues=[])
+    parts = geo.get_parts(ink)
+    boundary = board.boundary
+    inside = geo.covers(board, parts)
+    distances = geo.distance(parts, boundary)
+    flagged = (~inside | (distances <= minimum + 2 * ERROR_MM)).nonzero()[0]
+    issues = []
+    for i in sorted(flagged, key=lambda i: (inside[i], distances[i]))[:100]:
+        part = parts[i]
+        if not inside[i]:
+            kind = '超出板框或进入内切口'
+            point = part.difference(board).representative_point()
+        else:
+            kind = '接触板边' if distances[i] == 0 else '板边间距不足' if distances[i] < minimum - 2 * ERROR_MM else '接近误差边界'
+            point = geo.Point(geo.shortest_line(part, boundary).coords[0])
+        issues.append(dict(kind=kind, distanceMm=float(distances[i]), positionMm=[point.x, point.y]))
+    return dict(status='需要复核' if issues else '未发现冲突', requiredMm=minimum,
+                minimumMm=float(distances.min()), issueCount=len(flagged), issues=issues)
+
+
+def layer(archive, suffix):
+    gerber = read_layer(archive, suffix)
     area = geo.Polygon()
     count = 0
     for dark, group in groupby(gerber.objects, key=lambda obj: obj.polarity_dark):
@@ -80,36 +133,94 @@ def layer(archive, suffix):
     return area, count
 
 
-def review(archive, silk_ext, mask_ext, minimum):
+def drill_layers(archive):
+    supported = {'drill_pth_through.drl': 'PTH', 'drill_npth_through.drl': 'NPTH'}
+    drills = {}
+    for entry in archive.infolist():
+        path = PurePosixPath(entry.filename)
+        if path.suffix.lower() != '.drl':
+            continue
+        name = supported.get(path.name.lower())
+        if not name or name in drills or entry.file_size > 32 * 1024**2:
+            raise ValueError('存在无法区分孔层的钻孔文件、重复文件或文件超过 32 MiB')
+        with warnings.catch_warnings(record=True) as notices:
+            warnings.simplefilter('always')
+            file = ExcellonFile.from_string(archive.read(entry).decode('utf-8-sig'))
+        for notice in notices:
+            if not str(notice.message).endswith('"G90": G90 header statement found after end of header'):
+                raise ValueError(f'{name} 钻孔文件需要复核：{notice.message}')
+        shapes = [primitive_area(shape, name) for obj in file.objects for shape in obj.to_primitives(MM)]
+        drills[name] = (geo.union_all(shapes), len(shapes), bool(notices))
+    if not drills:
+        raise ValueError('未找到贯穿钻孔文件，请确认板上是否有钻孔')
+    return drills
+
+
+def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=None, drill_minimum=None):
     ink, strokes = layer(archive, silk_ext)
+    tree = geo.STRtree(geo.get_parts(ink))
     mask, openings = layer(archive, mask_ext)
     result = dict(silk=silk_ext, mask=mask_ext, silkPrimitives=strokes, maskPrimitives=openings)
-    if ink.is_empty or mask.is_empty:
-        return dict(result, status='丝印为空' if ink.is_empty else '阻焊开窗为空', issues=[], issueCount=0)
+    if board is not None:
+        result['edges'] = check_edges(ink, board, edge_minimum)
+    if drills:
+        result['drills'] = {
+            name: dict(primitives=count, requiredMm=drill_minimum, absoluteModeAfterHeader=notice,
+                       **check_openings(tree, holes, drill_minimum, '钻孔层为空'))
+            for name, (holes, count, notice) in drills.items()
+        }
+    result.update(check_openings(tree, mask, minimum, '阻焊开窗为空'))
+    checks = {'阻焊开窗': result}
+    if board is not None:
+        checks['板边'] = result['edges']
+    checks.update(result.get('drills', {}))
+    result['reviewRequired'] = [name for name, check in checks.items() if check['status'] != '未发现冲突']
+    return result
+
+
+def check_openings(tree, mask, minimum, empty):
+    if not len(tree) or mask.is_empty:
+        return dict(status='丝印为空' if not len(tree) else empty, issues=[], issueCount=0)
     regions = geo.get_parts(mask)
-    distances = geo.distance(regions, ink)
+    nearest = tree.geometries.take(tree.nearest(regions))
+    distances = geo.distance(regions, nearest)
+    flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
     issues = []
-    for index in distances.argsort():
+    for index in flagged[distances[flagged].argsort(kind='stable')[:100]]:
         distance = float(distances[index])
-        if distance > minimum + 2 * ERROR_MM:
-            break
         opening = regions[index]
-        segment = geo.shortest_line(opening, ink)
-        overlap = opening.intersection(ink)
-        point = overlap.representative_point() if not overlap.is_empty else geo.Point(segment.coords[0])
+        area = 0.0
+        if distance == 0:
+            # 一个开窗可能同时覆盖多条互不相连的笔画。
+            hits = tree.geometries.take(tree.query(opening, predicate='intersects'))
+            overlap = geo.union_all(geo.intersection(hits, opening))
+            point = overlap.representative_point()
+            area = overlap.area
+        else:
+            point = geo.Point(geo.shortest_line(opening, nearest[index]).coords[0])
         kind = '接触或重叠' if distance == 0 else '间距不足' if distance < minimum - 2 * ERROR_MM else '接近误差边界'
         issues.append(dict(kind=kind, distanceMm=distance, positionMm=[point.x, point.y],
-                           openingBoundsMm=opening.bounds, overlapMm2=overlap.area))
-    return dict(result, status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
-                issueCount=len(issues), issues=issues[:100])
+                           openingBoundsMm=opening.bounds, overlapMm2=area))
+    return dict(status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
+                issueCount=len(flagged), issues=issues)
 
 
 def main():
-    minimum = float(sys.argv[1]) * 0.0254
+    parser = ArgumentParser()
+    parser.add_argument('pad', type=float)
+    parser.add_argument('--edge', type=float)
+    parser.add_argument('--drill', type=float)
+    args = parser.parse_args()
+    minimum = args.pad * 0.0254
+    edge_minimum = args.edge * 0.0254 if args.edge is not None else None
+    drill_minimum = args.drill * 0.0254 if args.drill is not None else None
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as archive:
+        board = board_outline(read_layer(archive, '.GKO')) if edge_minimum is not None else None
+        drills = drill_layers(archive) if drill_minimum is not None else None
         result = dict(requiredMm=minimum, arcToleranceMm=ERROR_MM,
-                      top=review(archive, '.GTO', '.GTS', minimum),
-                      bottom=review(archive, '.GBO', '.GBS', minimum))
+                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum, drills, drill_minimum),
+                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum, drills, drill_minimum))
+    result['unchecked'] = [name for name, limit in [('板边', edge_minimum), ('贯穿钻孔', drill_minimum)] if limit is None]
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 
