@@ -171,7 +171,9 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_review_solder_access` 指定 `documentUuid`、元件位号 `designator` 和焊接面 `side`（1 顶面，2 底面）。根据实际烙铁头或吸锡带填写操作宽度 `widthMm` 和从焊盘边缘向外的检查长度 `reachMm`。各方向按 PCB 坐标表示，翻板后注意观察方向。
 
-`directions` 列出各方向矩形范围内的同面邻件、焊盘及贯穿孔，`candidates` 列出未发现这些遮挡的方向。检查采用二维外框，未包含目标元件本体、工具倾角、器件高度和外部夹具。结合装配先后顺序及实物复核。
+同面焊接时按实物提供 `body`，用 `padNumber` 定位焊盘外框中心，`dxMm`、`dyMm` 表示本体中心偏移，`widthMm`、`heightMm` 表示沿 PCB 两轴的占用尺寸。`directions` 列出各方向的同面邻件、焊盘、贯穿孔及本体遮挡。`bodyOverlap` 为 null 时本体尚未检查。背面焊接通孔件时，安装面的本体不参与检查。
+
+`candidates` 列出二维检查中未发现遮挡的方向。结合装配顺序及实物复核焊盘露出面积、工具倾角、器件高度和夹具。
 
 ### 接线与插拔空间
 

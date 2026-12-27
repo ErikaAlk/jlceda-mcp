@@ -6,6 +6,13 @@ import { checkedPcbCommand } from './pcb-target.js';
 const size = z.number().finite().positive();
 const allowance = z.number().finite().nonnegative();
 const name = z.string().trim().min(1);
+const footprintBox = z.object({
+  padNumber: name.describe('定位焊盘编号，以焊盘外框中心为原点'),
+  dxMm: z.number().finite().describe('中心沿 PCB X 轴的偏移 (mm)'),
+  dyMm: z.number().finite().describe('中心沿 PCB Y 轴的偏移 (mm)'),
+  widthMm: size.describe('沿 X 轴的宽度 (mm)'),
+  heightMm: size.describe('沿 Y 轴的长度 (mm)'),
+});
 const hole = z.object({
   shape: z.enum(['ROUND', 'SLOT']), diameter: size, metallization: z.boolean(),
   offsetX: z.number().finite(), offsetY: z.number().finite(),
@@ -26,13 +33,8 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
   server.tool('pcb_review_connector_access', '按端子、排针的实际接线方向检查进线、插拔、紧固和退线区域的二维遮挡', {
     documentUuid: name, designator: name,
     side: z.union([z.literal(1), z.literal(2)]).describe('操作面，1 顶面，2 底面'),
-    zones: z.array(z.object({
+    zones: z.array(footprintBox.extend({
       purpose: name.describe('操作用途，例如进线、螺丝刀、按压解锁'),
-      padNumber: name.describe('定位焊盘编号，以焊盘外框中心为原点'),
-      dxMm: z.number().finite().describe('区域中心沿 PCB X 轴的偏移 (mm)'),
-      dyMm: z.number().finite().describe('区域中心沿 PCB Y 轴的偏移 (mm)'),
-      widthMm: size.describe('操作范围沿 X 轴的宽度 (mm)'),
-      heightMm: size.describe('操作范围沿 Y 轴的长度 (mm)'),
     })).min(1).max(100),
   }, params => checkedPcbCommand(bridge, 'connector_access', params));
   server.tool('pcb_review_solder_access', '只读筛查手焊和返修的烙铁接近方向，按焊盘列出邻件与其他焊盘的遮挡', {
@@ -40,6 +42,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     side: z.union([z.literal(1), z.literal(2)]).describe('烙铁所在面，1 顶面，2 底面'),
     reachMm: size.describe('从焊盘外框向外检查的长度 (mm)'),
     widthMm: size.describe('烙铁头或吸锡带需要的操作宽度 (mm)'),
+    body: footprintBox.optional().describe('元件安装面上本体的实际占用范围，按 PCB 坐标填写'),
   }, params => checkedPcbCommand(bridge, 'solder_access', params));
   server.tool('pcb_review_insertion', '只读核对端子和排针的圆孔插装余量，按最大引脚截面和最小成品孔计算。尺寸单位为毫米。', {
     documentUuid: name, designator: name.describe('端子或排针位号'),
