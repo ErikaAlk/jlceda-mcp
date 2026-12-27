@@ -283,6 +283,7 @@ function readPad(row: IPCB_PrimitivePad, owners: Map<string, PadOwner>): any {
  * 位号和所属元件由 mapPadOwners() 从元件那头反查。
  */
 export async function getPads(params?: {
+  offset?: number;
   nets?: string[] | string;
   designator?: string;
   limit?: number;
@@ -296,6 +297,8 @@ export async function getPads(params?: {
   const limitRaw = Number(params?.limit);
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10000;
   const includeBBox = Boolean(params?.includeBBox);
+  const offset = params?.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('焊盘起始位置需要非负整数');
 
   const netsInput = Array.isArray(params?.nets)
     ? params?.nets
@@ -308,18 +311,15 @@ export async function getPads(params?: {
   const designatorFilter = String(params?.designator || '').trim().toUpperCase();
 
   const pads: any[] = [];
+  let matchedPads = 0;
   for (const row of rows) {
+    if (netFilter.size > 0 && !netFilter.has((row.getState_Net() || '').toUpperCase())) continue;
+    if (designatorFilter && owners.get(row.getState_PrimitiveId())?.designator.toUpperCase() !== designatorFilter) continue;
+    matchedPads++;
+    if (matchedPads <= offset || pads.length >= limit) continue;
     const pad = readPad(row, owners);
-    if (netFilter.size > 0 && !netFilter.has(pad.net.toUpperCase())) continue;
-    if (designatorFilter && pad.designator.toUpperCase() !== designatorFilter) continue;
-
-    if (includeBBox) {
-      const bbox = await getBBoxOfPrimitive(row);
-      if (bbox) pad.bbox = bbox;
-    }
-
+    if (includeBBox) pad.bbox = await primitiveBox('焊盘', pad.primitiveId);
     pads.push(pad);
-    if (pads.length >= limit) break;
   }
 
   const netStats = new Map<string, number>();
@@ -331,6 +331,7 @@ export async function getPads(params?: {
 
   return {
     totalPads: rows.length,
+    matchedPads, offset, nextOffset: offset + pads.length < matchedPads ? offset + pads.length : null,
     returnedPads: pads.length,
     nets: Array.from(netStats.entries())
       .map(([name, padCount]) => ({ name, padCount }))
