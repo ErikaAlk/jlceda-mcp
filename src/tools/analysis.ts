@@ -89,7 +89,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
-      view: z.enum(['bom', 'picking', 'uncovered']).default('bom').describe('picking 按库位备料，uncovered 列出原料号与候选均未覆盖的需求'),
+      view: z.enum(['bom', 'picking', 'uncovered', 'designators']).default('bom')
+        .describe('picking 按库位备料，uncovered 列出未覆盖需求，designators 按位号查取料位置和数量'),
       expectedRevision,
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
@@ -236,6 +237,36 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       if (confirmed.reduce((n, row) => n + row.quantity, 0) !== confirmedPickQuantity ||
           pending.reduce((n, row) => n + row.quantity, 0) !== reviewPickQuantity) {
         throw new Error('取料明细数量与整单需求不符');
+      }
+      if (args.view === 'designators') {
+        type Batch = { location: string; part: string; mpn: string; quantity: number; needsReview: boolean; review?: string[] };
+        const allocations = new Map<string, Batch[]>();
+        for (const batch of picking) {
+          for (const target of batch.targets) {
+            const { location, part, mpn, needsReview } = batch;
+            if (!allocations.has(target.designator)) allocations.set(target.designator, []);
+            allocations.get(target.designator)!.push({ location, part, mpn, needsReview, quantity: target.quantity,
+              review: 'review' in target ? target.review : undefined });
+          }
+        }
+        const seen = new Set<string>();
+        const byDesignator = [...groups].flatMap(([part, group]) => group.specs.map(spec => ({ part, ...spec })));
+        for (const { index, part } of unchecked) byDesignator.push({ part, ...demands[index] });
+        const placements = byDesignator.map(({ designator, part, mpn, footprint, value, comment, required }) => {
+          if (!designator || seen.has(designator)) throw new Error(`位号为空或重复，无法按位号取料：${designator}`);
+          seen.add(designator);
+          const batches = allocations.get(designator) ?? [];
+          let confirmed = 0, pending = 0;
+          for (const batch of batches) {
+            if (batch.needsReview) pending += batch.quantity;
+            else confirmed += batch.quantity;
+          }
+          const uncovered = required - confirmed - pending;
+          if (uncovered < 0) throw new Error(`位号 ${designator} 取料数量超过需求`);
+          return { designator, part, mpn, footprint, value, comment, required, confirmed, pending, uncovered, batches };
+        }).sort((a, b) => order(a.designator, b.designator));
+        return result(args.issuesOnly ? placements.filter(row => row.confirmed < row.required) : placements,
+          args, { ...summary, view: args.view });
       }
       return result(picking, args, { ...summary, view: args.view });
     });
