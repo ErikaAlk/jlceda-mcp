@@ -120,6 +120,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 要从现有库存直接选型，调用 `inventory_devices`，例如 `{"keyword":"0603","minQuantity":5}`。它先按库存条件筛选，再合计同一料号各批次数量。仅将立创料号发给 EDA 检索，每次查询最多 5 个料号。每个料号检查前 50 条结果，列出料号一致且有符号和封装的器件。可把 `devices` 中的 `device` 传给 `device_get` 复核，再用于 `sch_place_device`。空列表表示未找到可用绑定，`uncodedBatches` 表示缺少有效料号的匹配批次数。
 
+按库位备料时调用 `inventory_bom`，例如 `{"boards":5,"view":"picking"}`。清单按库位自然排序，未填写库位的批次排在末尾。原料号批次列出适用位号，`confirmedPickQuantity` 是整单实际可取的原料号数量。标记为 `needsReview: true` 的候选按批次合计，`targets` 逐项列出位号、数量和核对事项，`reviewPickQuantity` 单独统计候选总数。缺料详情使用默认 BOM 视图查询。
+
 ### 预览 PCB 元件搬迁
 
 扩展模式请先更新同一版本的扩展包。新版服务使用带文档检查的搬迁命令，旧扩展会拒绝执行。4.1 命令行模式直接使用构建后的命令。

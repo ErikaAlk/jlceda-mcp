@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readStockSnapshot, stockByCode } from '../inventory.js';
+import { inventoryConfigured, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
 import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
@@ -89,8 +89,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
+      view: z.enum(['bom', 'picking']).default('bom').describe('picking 按库位列出原料号取料批次和待核对候选'),
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
+      if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
       const groups = new Map<string, { available: number; specs: Demand[]; missing: number[] }>();
@@ -142,11 +144,34 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
       ];
-      return result(rows, args, { ...meta, boards: args.boards, excluded,
+      const summary = { ...meta, boards: args.boards, excluded,
         required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
-        confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) });
+        confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
+      if (args.view === 'bom') return result(rows, args, summary);
+      const confirmed = checked.flatMap(row => row.picks.map(pick => ({
+        ...pick, part: row.part, designators: row.designators, needsReview: false,
+      })));
+      type Target = { designator: string; quantity: number; match: string; review: string[] };
+      // 工作线程一次返回整份分配表，同一批库存的各次分配共享同一个对象。
+      const batches = new Map<Stock, Target[]>();
+      for (const [index, candidates] of suggestions?.byRow ?? []) {
+        for (const { item, ...candidate } of candidates) {
+          if (!batches.has(item)) batches.set(item, []);
+          batches.get(item)!.push({ designator: demands[index].designator, ...candidate });
+        }
+      }
+      const pending = [...batches].map(([item, targets]) => ({
+        location: item.location, part: item.lcsc, mpn: item.mpn, needsReview: true, item, targets,
+        quantity: targets.reduce((sum, target) => sum + target.quantity, 0),
+      }));
+      const picking = [...confirmed, ...pending].sort((a, b) =>
+        Number(!a.location) - Number(!b.location) || order(a.location, b.location)
+        || Number(a.needsReview) - Number(b.needsReview) || order(a.part, b.part));
+      return result(picking, args, { ...summary, view: args.view,
+        confirmedPickQuantity: confirmed.reduce((sum, row) => sum + row.quantity, 0),
+        reviewPickQuantity: pending.reduce((sum, row) => sum + row.quantity, 0) });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
