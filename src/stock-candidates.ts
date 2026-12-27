@@ -15,6 +15,7 @@ interface Part {
   warnings: string[];
 }
 interface Core {
+  parseFrequency(value: string): { hz: number } | null;
   normalizePart(raw: object): Part;
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
 }
@@ -99,10 +100,28 @@ export function matchStock(...args: Parameters<typeof suggestStock>) {
 }
 
 export interface Nominal { cls: 'R' | 'C' | 'L' | 'XTAL'; value: number }
+
+function normalizeForMatch<T extends { value: string; comment?: string }>(core: Core, raw: T) {
+  const part = core.normalizePart(raw);
+  if (part.cls !== 'XTAL') return part;
+  // 晶振描述常把封装尺寸写在频率前面，单独的数字不能当成赫兹。
+  const text = [raw.value, raw.comment].join(' ').normalize('NFKC').trim();
+  if (!text) return part;
+  const frequencies = new Map<number, string>();
+  for (const token of text.matchAll(/(?<![\d.])\d+(?:\.\d+)?\s*[kmg]?hz(?![a-z0-9])/gi)) {
+    const parsed = core.parseFrequency(token[0]);
+    if (parsed && Number.isFinite(parsed.hz) && parsed.hz > 0) frequencies.set(parsed.hz, token[0]);
+  }
+  if (frequencies.size !== 1) return { ...part, unitAssumed: true, valueKey: '', valueNum: null,
+    warnings: [...part.warnings, '请核对晶振频率和单位'] };
+  const frequency = core.normalizePart({ cls: 'XTAL', value: [...frequencies.values()][0], footprint: part.pkg });
+  return { ...part, valueKey: frequency.valueKey, valueNum: frequency.valueNum, key: frequency.key };
+}
+
 export function filterNominal(corePath: string, items: Stock[], nominal: Nominal) {
   const core = loadCore(corePath);
   return items.filter(item => {
-    const part = core.normalizePart(item);
+    const part = normalizeForMatch(core, item);
     return part.cls === nominal.cls && !part.unitAssumed && part.valueNum !== null &&
       Number(part.valueNum.toPrecision(12)) === Number(nominal.value.toPrecision(12));
   });
@@ -164,12 +183,12 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
   demands: Demand[]) {
   const core = loadCore(corePath);
   const stock = surplus.map(({ item, free }, index) => {
-    const part = core.normalizePart({ ...item, loadCap: item.load_cap });
+    const part = normalizeForMatch(core, { ...item, loadCap: item.load_cap });
     return { part, item, free, node: demands.length + index };
   });
 
   const requests = demands.map((demand, index) => {
-    const need = core.normalizePart(demand);
+    const need = normalizeForMatch(core, demand);
     const candidates = stock.flatMap(batch => {
       const { part, free } = batch;
       if (!free || !need.pkg || need.pkg !== part.pkg || need.cls !== part.cls) return [];
