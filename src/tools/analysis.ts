@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { checkedPcbCommand } from './pcb-target.js';
-import { batchIdentity, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey, type Stock } from '../inventory.js';
+import { batchIdentity, conflictingBatchesByCode, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
 import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
@@ -128,11 +128,14 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           comment: p.Name, mpn: p['Manufacturer Part'] };
         included.push({ spec, part, supplier: p.Supplier, available: lookup(p.Supplier, part) });
       }
+      const batchConflicts = conflictingBatchesByCode(stock);
       const conflictingParts = new Set<string>();
       const conflicts = corePath ? await checkStockCodes(corePath, stock, included
-        .filter(row => row.available !== undefined).map(({ spec, part }) => ({ ...spec, code: part }))) : undefined;
+        .filter(row => row.available !== undefined).map(({ spec, part }) => ({ ...spec, code: part }))) : new Map<string, string[]>();
       for (const { spec, part, supplier, available: recorded } of included) {
-        const stockConflicts = conflicts?.get(spec.designator);
+        const mismatch = recorded === undefined ? undefined : batchConflicts.get(part);
+        if (mismatch) conflicts.set(spec.designator, [...mismatch, ...(conflicts.get(spec.designator) ?? [])]);
+        const stockConflicts = conflicts.get(spec.designator);
         if (stockConflicts) conflictingParts.add(part);
         const available = stockConflicts ? undefined : recorded;
         if (available === undefined) {
@@ -218,7 +221,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         extraRequired: extras?.reduce((sum, row) => sum + row.quantity, 0),
         extraReviewQuantity: extras?.reduce((sum, row) => sum + row.reviewQuantity, 0),
         extraUncovered: extras?.reduce((sum, row) => sum + row.uncovered, 0),
-        stockConflicts: conflicts && Object.fromEntries(conflicts),
+        stockConflicts: corePath || conflicts.size ? Object.fromEntries(conflicts) : undefined,
         required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
         uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,

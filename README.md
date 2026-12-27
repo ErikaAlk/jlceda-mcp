@@ -126,7 +126,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 配置 `corePath` 后，`inventory_search` 和 `inventory_devices` 可按标称值筛选。例如 `{"nominal":{"cls":"C","value":1e-7}}` 查找 100 nF（0.1 µF）的电容。R、C、L、XTAL 依次使用欧姆、法拉、亨利、赫兹。工具按 12 位有效数字比较，跳过需要猜测单位的库存。可叠加封装关键词、数量及额定参数限制。
 
-配置 `corePath` 后，`inventory_bom` 也会检查原料号库存与工程规格的已知冲突。同一料号有在库批次的标称值、颜色或额定参数不符合需求时，该位号转入待核对清单。查看 `stockConflicts` 中的位号与原因。参数缺失、封装和引脚仍需单独确认。
+`inventory_bom` 发现同料号在库批次的型号、封装、品牌或规格记录互相矛盾时，将相关位号转入待核对清单。配置 `corePath` 后还会检查库存与工程的标称值、颜色及额定参数。查看 `stockConflicts` 中的位号与原因。参数缺失、封装和引脚仍需单独确认。
 
 配置 `corePath` 后，`device_search` 还会在本机比对缺少立创料号的库存。类别、厂家型号和封装匹配且没有已知规格冲突时，`modelCandidate.batches` 列出待核对批次。已确认数量相同时优先显示有候选的器件。候选数量不计入 `inventory`，同一库存批次可能匹配多个器件，选用前请核对品牌、封装、参数和引脚。
 

@@ -53,6 +53,23 @@ export function inventoryRevision(data: unknown[], expected: string | undefined,
   return revision;
 }
 
+export function conflictingBatchesByCode(items: Stock[]) {
+  const groups = new Map<string, Stock[]>();
+  for (const item of items) {
+    const code = lcscCode(item.lcsc);
+    if (!code || !item.qty) continue;
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code)!.push(item);
+  }
+  const result = new Map<string, string[]>();
+  for (const [code, batches] of groups) {
+    if (batches.length < 2) continue;
+    const { conflicts } = batchIdentity(batches);
+    if (conflicts.length) result.set(code, conflicts);
+  }
+  return result;
+}
+
 export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {
