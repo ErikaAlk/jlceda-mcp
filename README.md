@@ -130,6 +130,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
+`inventory_bom` 每页均返回整单数量。原料号可取件数 `confirmedPickQuantity`、待核对候选件数 `reviewPickQuantity` 和未覆盖件数 `uncoveredQuantity` 相加等于需求 `required`。候选尚未确认，不能直接计入可取数量。`candidatesChecked: false` 表示未进行候选匹配。
+
 按库位备料时调用 `inventory_bom`，例如 `{"boards":5,"view":"picking"}`。清单按库位自然排序，未填写库位的批次排在末尾。原料号批次列出适用位号，`confirmedPickQuantity` 是整单实际可取的原料号数量。标记为 `needsReview: true` 的候选按批次合计，`targets` 逐项列出位号、数量和核对事项，`reviewPickQuantity` 单独统计候选总数。缺料详情使用默认 BOM 视图查询。
 
 每个取料批次的 `targets` 都注明各位号应取数量。原料号分配会扣除已经列为候选的位号需求，跨批次分配也不会重复计算。

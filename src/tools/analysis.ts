@@ -148,8 +148,15 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       ];
       const revision = inventoryRevision([args.boards, excluded, rows, !!suggestions], args.expectedRevision,
         '备料结果已变化，请从第一页重新查询，并核对工程、库存及板数');
+      const required = (parts.length - excluded) * args.boards;
+      const confirmedPickQuantity = checked.reduce((total, row) =>
+        total + row.picks.reduce((n, pick) => n + pick.quantity, 0), 0);
+      const reviewPickQuantity = suggestions?.suggestedQuantity ?? 0;
+      const uncoveredQuantity = required - confirmedPickQuantity - reviewPickQuantity;
+      if (uncoveredQuantity < 0) throw new Error('库存分配超过整单需求，请检查备料结果');
       const summary = { ...meta, revision, boards: args.boards, excluded,
-        required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
+        required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
+        uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
@@ -186,8 +193,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         }
         const uncovered = [...gaps, ...pending.values()].sort((a, b) =>
           Number(b.confirmed) - Number(a.confirmed) || b.quantity - a.quantity);
-        return result(uncovered, args, { ...summary, view: args.view, candidatesChecked: !!suggestions,
-          uncoveredQuantity: uncovered.reduce((n, row) => n + row.quantity, 0) });
+        if (uncovered.reduce((n, row) => n + row.quantity, 0) !== uncoveredQuantity) {
+          throw new Error('未覆盖明细数量与整单需求不符');
+        }
+        return result(uncovered, args, { ...summary, view: args.view });
       }
       const confirmed = checked.flatMap(row => {
         const group = groups.get(row.part)!;
@@ -223,9 +232,11 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const picking = [...confirmed, ...pending].sort((a, b) =>
         Number(!a.location) - Number(!b.location) || order(a.location, b.location)
         || Number(a.needsReview) - Number(b.needsReview) || order(a.part, b.part));
-      return result(picking, args, { ...summary, view: args.view,
-        confirmedPickQuantity: confirmed.reduce((sum, row) => sum + row.quantity, 0),
-        reviewPickQuantity: pending.reduce((sum, row) => sum + row.quantity, 0) });
+      if (confirmed.reduce((n, row) => n + row.quantity, 0) !== confirmedPickQuantity ||
+          pending.reduce((n, row) => n + row.quantity, 0) !== reviewPickQuantity) {
+        throw new Error('取料明细数量与整单需求不符');
+      }
+      return result(picking, args, { ...summary, view: args.view });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
