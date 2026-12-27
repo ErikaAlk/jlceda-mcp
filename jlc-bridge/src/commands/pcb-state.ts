@@ -343,19 +343,16 @@ export async function getTracks(params: { net?: string; layer?: number }): Promi
   const api = edaApi();
   if (!api?.pcb_PrimitiveLine?.getAll) throw new Error('这版 嘉立创EDA 不支持走线查询');
 
-  const rows = await api.pcb_PrimitiveLine.getAll(params?.net, params?.layer);
-  const tracks = (Array.isArray(rows) ? rows : [])
-    .map((r: any) => ({
-      primitiveId: r?.getState_PrimitiveId?.() || '',
-      net: r?.getState_Net?.() || '',
-      layer: r?.getState_Layer?.() ?? '',
-      startX: Number(r?.getState_StartX?.() ?? 0),
-      startY: Number(r?.getState_StartY?.() ?? 0),
-      endX: Number(r?.getState_EndX?.() ?? 0),
-      endY: Number(r?.getState_EndY?.() ?? 0),
-      width: Number(r?.getState_LineWidth?.() ?? 0),
-    }))
-    .filter((t: any) => t.primitiveId);
+  const rows: IPCB_PrimitiveLine[] = await api.pcb_PrimitiveLine.getAll(params?.net, params?.layer);
+  const tracks = rows.map(r => {
+    const primitiveId = r.getState_PrimitiveId();
+    if (!primitiveId) throw new Error('走线缺少图元 ID');
+    return {
+      primitiveId, net: r.getState_Net(), layer: r.getState_Layer(), primitiveLock: r.getState_PrimitiveLock(),
+      startX: r.getState_StartX(), startY: r.getState_StartY(),
+      endX: r.getState_EndX(), endY: r.getState_EndY(), width: r.getState_LineWidth(),
+    };
+  });
   return { tracks, count: tracks.length };
 }
 
@@ -364,50 +361,27 @@ export async function getNetPrimitives(params: { net: string }): Promise<any> {
   const net = String(params?.net || '').trim();
   if (!net) throw new Error('需要 net');
 
-  const result: { net: string; tracks: any[]; vias: any[]; pads: any[] } = {
-    net,
-    tracks: [],
-    vias: [],
-    pads: [],
-  };
-
-  if (api?.pcb_PrimitiveLine?.getAll) {
-    const rows = await api.pcb_PrimitiveLine.getAll(net);
-    for (const r of Array.isArray(rows) ? rows : []) {
-      const id = r?.getState_PrimitiveId?.();
-      if (!id) continue;
-      result.tracks.push({
-        primitiveId: id,
-        startX: Number(r?.getState_StartX?.() ?? 0),
-        startY: Number(r?.getState_StartY?.() ?? 0),
-        endX: Number(r?.getState_EndX?.() ?? 0),
-        endY: Number(r?.getState_EndY?.() ?? 0),
-        layer: r?.getState_Layer?.() ?? '',
-        width: Number(r?.getState_LineWidth?.() ?? 0),
-      });
-    }
-  }
-
-  const vias: IPCB_PrimitiveVia[] = await api.pcb_PrimitiveVia.getAll(net);
-  for (const via of vias) {
-    if (via.getState_Net() !== net) continue;
+  const tracks = api.pcb_PrimitiveLine?.getAll ? (await getTracks({ net })).tracks : null;
+  const rows: IPCB_PrimitiveVia[] | null = api.pcb_PrimitiveVia?.getAll ? await api.pcb_PrimitiveVia.getAll(net) : null;
+  const vias = rows === null ? null : rows.filter(v => v.getState_Net() === net).map(via => {
     const primitiveId = via.getState_PrimitiveId();
     if (!primitiveId) throw new Error('过孔缺少图元 ID');
-    result.vias.push({
+    return {
       primitiveId, x: via.getState_X(), y: via.getState_Y(),
       holeDiameter: via.getState_HoleDiameter(), diameter: via.getState_Diameter(),
       viaType: via.getState_ViaType(), primitiveLock: via.getState_PrimitiveLock(),
-    });
-  }
+    };
+  });
 
-  if (api?.pcb_PrimitivePad?.getAll) {
+  const pads = [];
+  if (api.pcb_PrimitivePad?.getAll) {
     const rows: IPCB_PrimitivePad[] = await api.pcb_PrimitivePad.getAll();
     // 反查要拿全板的焊盘，只拿这个网络的会让 mapPadOwners 的「一个都对不上」误报
     const owners = await mapPadOwners(new Set(rows.map((r) => r.getState_PrimitiveId())));
     for (const r of rows) {
       if ((r.getState_Net() || '') !== net) continue;
       const primitiveId = r.getState_PrimitiveId();
-      result.pads.push({
+      pads.push({
         primitiveId,
         x: r.getState_X(),
         y: r.getState_Y(),
@@ -417,7 +391,7 @@ export async function getNetPrimitives(params: { net: string }): Promise<any> {
     }
   }
 
-  return result;
+  return { net, tracks, vias, pads: api.pcb_PrimitivePad?.getAll ? pads : null };
 }
 
 // ─── DRC ───

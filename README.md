@@ -148,6 +148,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_get_net_primitives` 的 `vias` 会列出过孔位置、钻孔直径、外径、类型和锁定状态。查询失败时工具会报告错误。
 
+`pcb_get_tracks` 和 `pcb_get_net_primitives` 返回的直线走线均包含锁定状态。按网络查询时，当前 EDA 未提供查询接口的图元类别返回 `null`，空数组表示已查询且没有匹配项。
+
 ### 批量删除
 
 删除走线或过孔时可传入 `documentUuid`，省略时使用当前 PCB。检查图元、删除和核对结果时均会检查工程与文档。扩展模式需更新扩展包。
