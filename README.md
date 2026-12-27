@@ -106,6 +106,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 如需查找待核对物料的替代候选，可在库存配置中设置 `corePath`，指向本机库存管家的 `assets/core.js` 绝对路径。MCP 会执行这个模块，只使用可信的本地文件。重启后，`inventory_bom` 在 `suggestions` 中列出封装一致的同型号库存，以及电阻、电容、电感和晶振的同规格候选。计算会先扣除原料号需求，再按剩余数量分配候选。候选仍需复核，不计入已确认库存。
 
+配置 `corePath` 后，`inventory_search` 和 `inventory_devices` 可按标称值筛选。例如 `{"nominal":{"cls":"C","value":1e-7}}` 查找 100 nF（0.1 µF）的电容。R、C、L、XTAL 依次使用欧姆、法拉、亨利、赫兹。工具按 12 位有效数字比较，跳过需要猜测单位的库存。可叠加封装关键词、数量及额定参数限制。
+
 启用规格匹配后，`suggestedQuantity` 是待核对需求中已有候选的件数，`withoutCandidate` 是尚未找到候选的件数。两者相加等于 `uncheckedQuantity`，汇总数字覆盖整板所有分页。
 
 原料号库存为零或数量不足时，工具也会为短缺部分查找候选。相关数量单列在 `shortageCandidateQuantity` 中，保留原料号的缺口 `confirmedShortage`。同一批库存只能分配一次。

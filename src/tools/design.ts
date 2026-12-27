@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
+import { inventoryConfigured, readInventory, readStockSnapshot, stockByCode } from '../inventory.js';
+import { searchNominal } from '../stock-candidates.js';
 import { isLcsc, lcscCode } from '../lcsc.js';
 
 const name = z.string().trim().min(1);
@@ -23,6 +24,8 @@ function deviceCode(row: z.infer<typeof supplierFields>) {
 }
 
 const inventoryFilter = z.object({
+  nominal: z.object({ cls: z.enum(['R', 'C', 'L', 'XTAL']), value: number.nonnegative() })
+    .optional().describe('精确标称值，电阻用 Ω、电容用 F、电感用 H、晶振用 Hz。例如 100nF 填 {"cls":"C","value":1e-7}，需配置 corePath'),
   keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
   minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
   minPower: number.nonnegative().optional().describe('最低额定功率，W'),
@@ -32,9 +35,10 @@ const inventoryFilter = z.object({
 const offset = z.number().int().safe().nonnegative().default(0);
 const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
 
-async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurrent, maxTolerance }: z.infer<typeof inventoryFilter>) {
+async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
   const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
-  return (await readInventory()).filter(row => {
+  const { items, corePath } = await readStockSnapshot();
+  const matches = items.filter(row => {
     if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
     if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
     if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
@@ -45,6 +49,9 @@ async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurr
       .join(' ').normalize('NFKC').toLowerCase();
     return row.qty >= minQuantity && terms.every(term => text.includes(term));
   }).sort((a, b) => b.qty - a.qty);
+  if (!nominal) return matches;
+  if (!corePath) throw new Error('按标称值筛选需配置库存管家的 corePath');
+  return searchNominal(corePath, matches, nominal);
 }
 
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
@@ -59,9 +66,10 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     });
   if (inventoryConfigured()) server.tool('inventory_devices',
     '优先从库存选型。按条件筛选后，仅用立创料号查询 EDA，返回可供 device_get 和 sch_place_device 使用的器件标识。请核对引脚。',
-    { ...inventoryFilter.shape, keyword: name, minQuantity: z.number().int().positive().safe().default(1),
+    { ...inventoryFilter.shape, minQuantity: z.number().int().positive().safe().default(1),
       limit: z.number().int().min(1).max(5).default(3), offset, libraryUuid: name.optional() },
     async ({ offset, limit, libraryUuid, minQuantity, ...filter }) => bridge.withinSession(async () => {
+      if (!filter.keyword && !filter.nominal) throw new Error('请提供库存关键词或标称值');
       const matches = await searchStock({ ...filter, minQuantity: 1 });
       const lookup = stockByCode(matches);
       const codes = [...new Set(matches.map(row => lcscCode(row.lcsc)).filter(Boolean))]
