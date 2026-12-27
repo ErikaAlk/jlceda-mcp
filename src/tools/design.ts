@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readInventory } from '../inventory.js';
+import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
 
 const name = z.string().trim().min(1);
 const number = z.number().finite();
@@ -35,9 +35,26 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   tool('design_context', '读取当前工程、所有板子、原理图页及 PCB 的 UUID 和活动文档', {});
   tool('design_new_board', '在当前工程中新建独立板子及配套原理图、PCB，返回文档标识', { projectUuid: name });
   tool('design_save', '保存指定的当前文档，包括文档中的其他未保存修改', target);
-  tool('device_search', '搜索嘉立创器件库，返回符号、封装、3D 模型和供应商信息', {
+  server.tool('device_search', '搜索嘉立创器件库。连接库存管家后优先显示当前页立创料号匹配且数量充足的器件。选料前可用 inventory_search 查找库存料号。', {
     keyword: name, libraryUuid: name.optional(), limit: z.number().int().min(1).max(50).default(10),
     page: z.number().int().positive().default(1),
+    preferStock: z.boolean().default(inventoryConfigured()),
+    quantity: z.number().int().positive().safe().default(1).describe('需要的元件数量'),
+  }, async ({ preferStock, quantity, ...params }) => {
+    if (preferStock && !inventoryConfigured()) throw new Error('请先配置库存管家');
+    const [devices, stock] = await Promise.all([
+      bridge.command('device_search', params), preferStock ? readInventory() : undefined,
+    ]);
+    if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
+    const lookup = stockByCode(stock);
+    const rows = z.object({ properties: z.record(z.unknown()).nullish() }).passthrough().array().parse(devices);
+    const ranked = rows.map(row => {
+      const props = row.properties;
+      const available = lookup(String(props?.Supplier ?? ''), String(props?.['Supplier Part'] ?? ''));
+      return { ...row, inventory: available === undefined ? null :
+        { available, required: quantity, sufficient: available >= quantity } };
+    }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0));
+    return { content: [{ type: 'text', text: JSON.stringify(ranked) }] };
   });
   tool('device_get', '按库和器件 UUID 读取器件参数、子部件和封装绑定', { device });
   tool('sch_place_device', '从器件库放置原理图元件，返回实际引脚编号和坐标。坐标使用原理图单位。', {
