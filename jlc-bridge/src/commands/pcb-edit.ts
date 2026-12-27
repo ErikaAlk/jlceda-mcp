@@ -361,12 +361,16 @@ export async function routeTrack(params: {
   };
 }
 
-export async function deleteTracks(params: any): Promise<any> {
+export async function deleteTracks(params: DeleteParams) {
   const api = edaApi();
-  if (!api?.pcb_PrimitiveLine?.delete) throw new Error('这版 嘉立创EDA 不支持删除走线');
-  const primitiveIds = parsePrimitiveIds(params);
-  const ok = await api.pcb_PrimitiveLine.delete(primitiveIds as any);
-  return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
+  const layers: IPCB_LayerItem[] = await api.pcb_Layer.getAllLayers();
+  const allowed = new Set(layers.filter(layer => layer.type === 'SIGNAL' && layer.layerStatus !== 0 && !layer.locked)
+    .map(layer => layer.id));
+  return deleteVerified(api.pcb_PrimitiveLine, params, '走线', item => {
+    if (!('getState_Layer' in item) || !allowed.has(item.getState_Layer())) {
+      throw new Error(`只能删除已启用且未锁定的信号层走线：${item.getState_PrimitiveId()}`);
+    }
+  });
 }
 
 /** 创建过孔，钻孔直径支持 holeDiameter 和 drill。 */
