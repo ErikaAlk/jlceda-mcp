@@ -150,6 +150,7 @@ const HANDLERS: Record<string, Handler> = {
 
   // 丝印
   get_silkscreens: (p) => getSilkscreens(p),
+  get_silkscreens_checked: checkedRead(p => getSilkscreens(p)),
   review_silkscreen: p => reviewSilkscreen(p),
   review_silkscreen_content: p => reviewSilkscreen(p),
   review_pin_labels: p => reviewPinLabels(p as any),
