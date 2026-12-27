@@ -19,6 +19,19 @@ import {
 // ─── 元件 ───
 
 type ComponentMove = { x: number; y: number; rotation?: number };
+type Placement = Required<ComponentMove>;
+
+function placement(row: IPCB_PrimitiveComponent): Placement {
+  const current = { x: row.getState_X(), y: row.getState_Y(), rotation: row.getState_Rotation() };
+  if (!Object.values(current).every(Number.isFinite)) throw new Error('元件位置或角度无效，请核对画布');
+  return current;
+}
+
+function samePlacement(a: Placement, b: Placement) {
+  const delta = (a.rotation % 360) - (b.rotation % 360);
+  return Math.abs(a.x - b.x) < 1e-7 && Math.abs(a.y - b.y) < 1e-7 &&
+    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
+}
 
 async function findComponentRow(
   designator: string,
@@ -62,10 +75,14 @@ async function writeComponentMove(
   row: IPCB_PrimitiveComponent,
   move: ComponentMove,
   guard?: () => Promise<unknown>,
+  expected?: Placement,
 ): Promise<number> {
   // getAll 给的对象本来就是异步模式。同步模式下 reset() 和 setState_* 每改一个字段都会调一次 done()，同样不 await
   row.toAsync();
   await row.reset();
+  if (expected && (row.getState_Designator() !== designator || !samePlacement(placement(row), expected))) {
+    throw new Error('元件位号、位置或角度已改变，请重新预览');
+  }
   if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
   // reset() 之后 otherProperty 是画布上完整的属性表
   const attrs = row.getState_OtherProperty();
@@ -138,11 +155,9 @@ export async function relocateComponent(params: {
     }
   }
   const componentLocked = targetRow.getState_PrimitiveLock();
-  const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
+  const from = placement(targetRow);
   const to = { ...move, rotation: move.rotation ?? from.rotation };
-  const delta = (from.rotation % 360) - (to.rotation % 360);
-  const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
-    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
+  const unchanged = samePlacement(from, to);
   if (unchanged) {
     verifyTracks([]);
     if (params.guard) await params.guard();
@@ -211,13 +226,13 @@ export async function relocateComponent(params: {
       `连到 ${params.designator} 焊盘上的走线被锁定：${locked.join('、')}。解锁之后再搬，这次没有删任何走线，元件也没动`,
     );
   }
-  const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard);
+  const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard, params.guard && from);
   if (params.guard) {
     await params.guard();
     const read: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.get(targetId);
-    if (!read || read.getState_Designator() !== params.designator ||
-        Math.abs(read.getState_X() - move.x) > 0.001 || Math.abs(read.getState_Y() - move.y) > 0.001 ||
-        Math.abs(read.getState_Rotation() - rotation) > 0.001) {
+    const actual = read && placement(read);
+    if (!actual || read?.getState_Designator() !== params.designator ||
+        samePlacement(actual, from) || !samePlacement(actual, to)) {
       throw new Error('无法确认元件已移动到目标位置，已停止删除走线，请核对画布');
     }
   }
