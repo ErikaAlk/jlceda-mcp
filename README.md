@@ -193,6 +193,7 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 先查看 `unchecked` 中未启用的检查，以及 `top.reviewRequired` 和 `bottom.reviewRequired` 中有冲突或图层为空的项目。每面的 `status` 和 `issueCount` 只描述阻焊开窗检查。
 
 传入 `edgeClearance`（mil）可按 `.GKO` 的切割中心线检查板边，设为 0 时检查接触和越界。支持直线、圆弧、凹边和闭合内切口。未闭合或相交的轮廓会中止检查。分别查看 `top.edges` 和 `bottom.edges`，每面按连通的丝印区域计数，优先列出越界区域。
+完全位于板外或切口内的图形会标记为越界，距离表示图形到最近轮廓的实际距离。
 
 传入 `drillClearance`（mil）检查贯穿钻孔，设为 0 时检查接触和覆盖。按面查看 `drills.PTH`（金属化孔）和 `drills.NPTH`（非金属化孔）。仅列出制造文件中实际包含的孔层，核对层别及图元数量是否符合设计。`absoluteModeAfterHeader` 表示文件在头部之后声明 G90 绝对坐标。无钻孔文件、重复层或无法识别的钻孔层会中止此项检查。
 

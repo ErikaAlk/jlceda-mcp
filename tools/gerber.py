@@ -103,8 +103,7 @@ def check_edges(ink, board, minimum):
     boundary = board.boundary
     inside = geo.covers(board, parts)
     distances = geo.distance(parts, boundary)
-    distances[~inside] = 0
-    flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
+    flagged = (~inside | (distances <= minimum + 2 * ERROR_MM)).nonzero()[0]
     issues = []
     for i in sorted(flagged, key=lambda i: (inside[i], distances[i]))[:100]:
         part = parts[i]
