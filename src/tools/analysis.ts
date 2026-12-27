@@ -101,8 +101,13 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const demands: Demand[] = [];
       const unchecked = [];
       let excluded = 0;
+      const seen = new Set<string>();
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
+        if (!designator) throw new Error('待装配元件位号为空，请补齐位号后再备料');
+        const key = designator.toUpperCase();
+        if (seen.has(key)) throw new Error(`待装配元件位号重复：${designator}，请核对后再备料`);
+        seen.add(key);
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
         const available = lookup(p.Supplier, part);
         const spec = { designator, footprint: p.FootprintName, value: p.Value,
@@ -249,12 +254,9 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
               review: 'review' in target ? target.review : undefined });
           }
         }
-        const seen = new Set<string>();
         const byDesignator = [...groups].flatMap(([part, group]) => group.specs.map(spec => ({ part, ...spec })));
         for (const { index, part } of unchecked) byDesignator.push({ part, ...demands[index] });
         const placements = byDesignator.map(({ designator, part, mpn, footprint, value, comment, required }) => {
-          if (!designator || seen.has(designator)) throw new Error(`位号为空或重复，无法按位号取料：${designator}`);
-          seen.add(designator);
           const batches = allocations.get(designator) ?? [];
           let confirmed = 0, pending = 0;
           for (const batch of batches) {

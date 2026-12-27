@@ -130,6 +130,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
+排除不装件后，所有待装配元件都需要非空、唯一的位号。位号按大小写无关的方式比较，重复时工具会指出需要核对的位号。
+
 手工装配时调用 `inventory_bom` 并传入 `{"boards":5,"view":"designators"}`，按位号自然排序查看型号、封装、标称值和取料位置。每行列出原料号可取数量 `confirmed`、待核对数量 `pending`、未覆盖数量 `uncovered` 和对应批次 `batches`。加上 `issuesOnly: true` 只看原料号未配齐的位号。
 
 `inventory_bom` 每页均返回整单数量。原料号可取件数 `confirmedPickQuantity`、待核对候选件数 `reviewPickQuantity` 和未覆盖件数 `uncoveredQuantity` 相加等于需求 `required`。候选尚未确认，不能直接计入可取数量。`candidatesChecked: false` 表示未进行候选匹配。
