@@ -278,6 +278,7 @@ export async function createPcbComponent(params: {
 // ─── 走线 / 过孔 ───
 
 export async function routeTrack(params: {
+  guard?: () => Promise<unknown>;
   net: string;
   points: Array<{ x: number; y: number }>;
   layer: number;
@@ -304,33 +305,31 @@ export async function routeTrack(params: {
     throw new Error('请选择当前 PCB 已启用且未锁定的信号层');
   }
   const created: string[] = [];
-  const failed: Array<{ index: number; error: string }> = [];
-
+  const near = (u: number, v: number) => Math.abs(u - v) < 0.001;
   for (let i = 0; i < points.length - 1; i += 1) {
     const p1 = points[i];
     const p2 = points[i + 1];
-    try {
-      const line = await api.pcb_PrimitiveLine.create(
-        params.net,
-        params.layer,
-        p1.x,
-        p1.y,
-        p2.x,
-        p2.y,
-        width,
-        false,
-      );
-      created.push(getPrimitiveId(line));
-    } catch (error) {
-      // 旧版只往 console 打一句就算了，调用方看到 createdSegments 少了也不知道为什么。
-      failed.push({ index: i, error: error instanceof Error ? error.message : String(error) });
+    if (params.guard) await params.guard();
+    const line = await api.pcb_PrimitiveLine.create(
+      params.net, params.layer, p1.x, p1.y, p2.x, p2.y, width, false);
+    const id = line?.getState_PrimitiveId();
+    if (!id) throw new Error(`第 ${i + 1} 段未返回走线 ID，已核实 ${created.length} 段，请检查画布`);
+    if (params.guard) await params.guard();
+    const read: IPCB_PrimitiveLine | undefined = await api.pcb_PrimitiveLine.get(id);
+    if (!read) throw new Error(`未读回第 ${i + 1} 段走线 ${id}，请检查画布`);
+    const same = (a: typeof p1, b: typeof p2) => near(read.getState_StartX(), a.x) &&
+      near(read.getState_StartY(), a.y) && near(read.getState_EndX(), b.x) && near(read.getState_EndY(), b.y);
+    if (read.getState_Layer() !== params.layer || read.getState_Net() !== params.net ||
+        !near(read.getState_LineWidth(), width) || !(same(p1, p2) || same(p2, p1))) {
+      throw new Error(`第 ${i + 1} 段走线读回结果与请求不符，请核对 ${id}`);
     }
+    created.push(id);
   }
 
   return {
     createdSegments: created.length,
-    primitiveIds: created.filter(Boolean),
-    failedSegments: failed,
+    primitiveIds: created,
+    failedSegments: [],
   };
 }
 
