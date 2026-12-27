@@ -67,6 +67,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     reachMm: size.describe('从焊盘外框向外检查的长度 (mm)'),
     widthMm: size.describe('烙铁头或吸锡带需要的操作宽度 (mm)'),
     body: footprintBox.optional().describe('元件安装面上本体的实际占用范围，按 PCB 坐标填写'),
+    minContactMm: size.optional().describe('手焊所需最小接触长度，沿进烙铁方向从焊盘外缘向内量，适用轴向直角矩形贴片焊盘'),
   }, params => checkedPcbCommand(bridge, 'solder_access', params));
   server.tool('pcb_review_insertion', '只读核对端子和排针的圆孔插装余量，按最大引脚截面和最小成品孔计算。尺寸单位为毫米。', {
     documentUuid: name, designator: name.describe('端子或排针位号'),
