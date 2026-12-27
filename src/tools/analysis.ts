@@ -284,7 +284,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       }
       return result(picking, args, { ...summary, view: args.view });
     });
-  server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
+  server.tool('pcb_verify_nets', '从目标 PCB 或同板原理图页开始，按位号和引脚编号逐一核对网络。返回差异，完成后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
   }, args => bridge.withinSession(async () => {
     const context = z.object({
@@ -298,28 +298,37 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     const current = async () => context.parse(await bridge.command('design_context'));
     const start = await current();
     const match = start.boards.find(b => b.pcb?.uuid === args.documentUuid);
-    if (start.document.documentType !== 1 ||
-        !match?.schematic?.page.some(p => p.uuid === start.document.uuid)) {
-      throw new Error('请先打开目标 PCB 所属的原理图页');
-    }
-    async function verify(uuid: string) {
+    const fromPcb = start.document.documentType === 3 && start.document.uuid === args.documentUuid;
+    const pages = match?.schematic?.page;
+    const pageUuid = fromPcb ? pages?.[0]?.uuid :
+      start.document.documentType === 1 && pages?.find(p => p.uuid === start.document.uuid)?.uuid;
+    if (!pageUuid) throw new Error('请打开目标 PCB 或同板原理图页，并核对原理图关联');
+    const checked = (action: string, params: Record<string, unknown>) => bridge.command('pcb_agent_checked', {
+      projectUuid: start.projectUuid, documentUuid: args.documentUuid, action, params,
+    });
+    async function verify(uuid: string, type: 1 | 3) {
       const now = await current();
-      if (now.projectUuid !== start.projectUuid || now.document.uuid !== uuid) {
+      if (now.projectUuid !== start.projectUuid || now.document.uuid !== uuid || now.document.documentType !== type) {
         throw new Error('工程或文档已切换，核对终止');
       }
     }
-    const { parts } = await readDesign(bridge);
-    await verify(start.document.uuid);
-    await bridge.command('open_document', { uuid: args.documentUuid });
-    await verify(args.documentUuid);
+    if (fromPcb) {
+      await checked('open_document', { uuid: pageUuid });
+      await verify(pageUuid, 1);
+    }
+    const source = z.object({ netlist: z.string().min(1) }).parse(await checked('get_netlist', { type: 'JLCEDA', raw: true }));
+    await verify(pageUuid, 1);
+    await checked('open_document', { uuid: args.documentUuid });
+    await verify(args.documentUuid, 3);
+    const { parts } = await readDesign(bridge, source.netlist);
     const { pads, totalPads } = z.object({
       totalPads: z.number(),
       pads: z.array(z.object({ designator: field, padNumber: field, net: field })),
-    }).parse(await bridge.command('get_pads', { limit: Number.MAX_SAFE_INTEGER }));
-    await verify(args.documentUuid);
+    }).parse(await checked('get_pads_checked', { limit: Number.MAX_SAFE_INTEGER }));
+    await verify(args.documentUuid, 3);
     if (pads.length !== totalPads || !parts.length || !pads.length) throw new Error('缺少完整网表或焊盘');
     const { pins, issues } = comparePins(parts, pads);
-    return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid,
+    return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid, pageUuid,
       pins, totalPads, verified: issues.length === 0 });
   }));
 
