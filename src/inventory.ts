@@ -11,12 +11,13 @@ const config = z.object({
   database: z.string().regex(/^\/[a-zA-Z0-9_./-]+$/),
   programData: z.string().min(1).optional(),
 }).strict();
+const textField = z.string().nullable().transform(value => value ?? '');
 const item = z.object({
-  name: z.string(), alias: z.string(), value: z.string(), footprint: z.string(),
-  brand: z.string(), mpn: z.string(), lcsc: z.string(), location: z.string(),
-  qty: z.number().int().nonnegative(), cls: z.string(), sub: z.string(),
+  name: textField, alias: textField, value: textField, footprint: textField,
+  brand: textField, mpn: textField, lcsc: textField, location: textField,
+  qty: z.number().int().nonnegative(), cls: textField, sub: textField,
   voltage: z.number().nullable(), power: z.number().nullable(), tolerance: z.number().nullable(),
-  current: z.number().nullable(), dielectric: z.string(), color: z.string(),
+  current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
 export type Stock = z.infer<typeof item>;
 export function lcscCode(input: string) {

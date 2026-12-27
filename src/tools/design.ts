@@ -14,12 +14,23 @@ const rotation = z.number().finite().default(0);
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_search',
     '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
-    { keyword: name, minQuantity: z.number().int().nonnegative().default(1),
+    { keyword: name.optional(), minQuantity: z.number().int().nonnegative().default(1),
+      minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
+      minPower: number.nonnegative().optional().describe('最低额定功率，W'),
+      minCurrent: number.nonnegative().optional().describe('最低额定电流，A'),
+      maxTolerance: number.nonnegative().optional().describe('最大允许误差，百分数，1 表示 ±1%'),
       limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().nonnegative().default(0) },
-    async ({ keyword, minQuantity, limit, offset }) => {
-      const terms = keyword.normalize('NFKC').toLowerCase().split(/\s+/);
+    async ({ keyword, minQuantity, limit, offset, minVoltage, minPower, minCurrent, maxTolerance }) => {
+      const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
       const matches = (await readInventory()).filter(row => {
+        if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
+        if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
+        if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
+        if (maxTolerance !== undefined && (row.tolerance === null || row.tolerance > maxTolerance)) return false;
+        const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
         const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
+          spec(row.voltage, 'V'), spec(row.power, 'W'), spec(row.current, 'A'), spec(row.tolerance, '%'),
+          spec(row.load_cap, 'pF'),
           row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').normalize('NFKC').toLowerCase();
         return row.qty >= minQuantity && terms.every(term => text.includes(term));
       }).sort((a, b) => b.qty - a.qty);
