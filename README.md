@@ -168,6 +168,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `oppositeSide` 列出关联位号只显示在元件背面的情况。请根据装配方向判断是否需要补充标注。
 
+同面阅读方向相反或镜像设置需要确认的文字会列入 `typography`，供对照装配视角复查。工具不会自动翻转文字。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。

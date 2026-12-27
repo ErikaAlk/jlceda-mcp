@@ -305,6 +305,14 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
   const conflicts = [];
   const parameters = [];
   const typography = [];
+  const directions = new Map<string, Set<number>>();
+  for (const item of result.silkscreens) {
+    const angle = ((item.rotation % 360) + 360) % 360;
+    if (angle % 90) continue;
+    const axis = `${item.layer}:${angle % 180}`;
+    if (!directions.has(axis)) directions.set(axis, new Set());
+    directions.get(axis)!.add(angle);
+  }
   for (const item of result.silkscreens) {
     const { primitiveId, layer, kind, parentPrimitiveId, text, key, designator } = item;
     const { row } = rowsById.get(primitiveId)!;
@@ -314,7 +322,11 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
     if (params.minLineWidth !== undefined && !(lineWidth >= params.minLineWidth)) reasons.push('笔画设置低于要求或无法读取');
     if (params.minFontSize !== undefined && !(fontSize >= params.minFontSize)) reasons.push('字号低于要求或无法读取');
     if (item.rotation % 90 !== 0) reasons.push('请核对倾斜文字的阅读方向');
-    if (reasons.length) typography.push({ primitiveId, layer, text, fontSize, lineWidth, reasons });
+    const axis = `${layer}:${((item.rotation % 180) + 180) % 180}`;
+    if (directions.get(axis)?.size === 2) reasons.push('同面存在阅读方向相反的文字，请核对装配视角');
+    if (item.mirror !== (layer === 4)) reasons.push('请从装配面核对镜像设置');
+    if (reasons.length) typography.push({ primitiveId, layer, text, fontSize, lineWidth,
+      rotation: item.rotation, mirror: item.mirror, reasons });
     if (item.hasConflict) conflicts.push({ primitiveId, layer, text, locked: item.locked, conflicts: item.conflicts });
     if (kind === 'attribute' && !item.valueVisible) continue;
     if (kind === 'attribute' && key !== 'Designator') {
