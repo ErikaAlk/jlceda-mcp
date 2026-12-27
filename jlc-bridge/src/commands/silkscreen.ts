@@ -101,6 +101,7 @@ function ownFields(silk: SilkRow): { label: string; fields: Record<string, unkno
       text: attributeText(row),
       key,
       value: row.getState_Value(),
+      valueVisible: row.getState_ValueVisible(),
       parentPrimitiveId: row.getState_ParentPrimitiveId(),
       designator,
       x,
@@ -306,6 +307,7 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
   for (const item of result.silkscreens) {
     const { primitiveId, layer, kind, parentPrimitiveId, text, key, designator } = item;
     if (item.hasConflict) conflicts.push({ primitiveId, layer, text, locked: item.locked, conflicts: item.conflicts });
+    if (kind === 'attribute' && !item.valueVisible) continue;
     if (kind === 'attribute' && key !== 'Designator') {
       if (['Name', 'Value', 'Device', 'Footprint', 'Manufacturer Part', 'Supplier Part'].includes(key)) {
         parameters.push({ primitiveId, layer, text, key, designator });
