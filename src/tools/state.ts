@@ -58,25 +58,12 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     'pcb_get_pads',
     '查询焊盘信息，可按元件位号或网络过滤',
     {
+      documentUuid,
       designator: z.string().optional().describe('元件位号，如 U1（可选）'),
       nets: z.array(z.string()).optional().describe('只看这些网络上的焊盘（可选）'),
       includeBBox: z.boolean().optional().describe('是否返回外框（可选，慢一些）'),
     },
-    async ({
-      designator,
-      nets,
-      includeBBox,
-    }: {
-      designator?: string;
-      nets?: string[];
-      includeBBox?: boolean;
-    }) => {
-      const params: Record<string, unknown> = {};
-      if (designator !== undefined) params.designator = designator;
-      if (nets !== undefined) params.nets = nets;
-      if (includeBBox !== undefined) params.includeBBox = includeBBox;
-      return json(await bridge.command('get_pads', params));
-    },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'get_pads_checked', params),
   );
 
   server.tool(

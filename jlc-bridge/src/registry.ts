@@ -99,6 +99,7 @@ const HANDLERS: Record<string, Handler> = {
   get_state: () => getPCBState(),
   get_feature_support: () => getFeatureSupport(),
   get_pads: (p) => getPads(p),
+  get_pads_checked: checkedRead(p => getPads(p)),
   get_tracks: (p) => getTracks(p),
   get_net_primitives: (p) => getNetPrimitives(p as any),
   get_board_info: () => getBoardInfo(),
