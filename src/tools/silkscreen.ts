@@ -50,6 +50,16 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     minFontSize: z.number().finite().positive().optional().describe('最小字号设置 (mil)'),
     minLineWidth: z.number().finite().positive().optional().describe('最小笔画线宽设置 (mil)'),
   }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'review_silkscreen', params));
+  server.tool('pcb_review_pin_labels', '只读核对一个接口的逐脚丝印，查找缺失、网络不符、靠近相邻焊盘和文字冲突', {
+    documentUuid, padClearance,
+    designator: z.string().trim().min(1).describe('接口位号'),
+    layer: z.union([z.literal(3), z.literal(4)]).describe('丝印层，3 顶面，4 底面'),
+    maxDistance: z.number().finite().nonnegative().describe('文字外框到对应焊盘外框的最大距离 (mil)'),
+    labels: z.array(z.object({
+      padNumber: z.string().trim().min(1), text: z.string().trim().min(1).describe('预期完整文字，区分大小写'),
+      expectedNet: z.string().trim().min(1).optional().describe('原理图确认的网络名称'),
+    })).min(1).max(100),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'review_pin_labels', params));
   server.tool('pcb_move_silkscreen', '移动可见丝印文字并检查焊盘间距', {
     padClearance,
     documentUuid, primitiveId: z.string().trim().min(1).describe('丝印图元 ID'),

@@ -26,6 +26,8 @@
 
 接线时能看清电源电压、接口用途和逐脚顺序，装配时能识别位号、首脚、正负极和阴极，调试时能找到测试点、指示灯与开关。板名和版本集中保留一次。重复参数、长型号、采购编号转入装配图或 BOM，保留跳线配置和检修所需的值。接口按实际插接方向标注，成组引脚共用标题。优先水平或竖直阅读，底面以翻板后的方向核对。
 
+逐脚标注使用 `pcb_review_pin_labels`。从原理图和接口定义确认 `padNumber`、`text` 和 `expectedNet`，按实际装配面指定 `layer`，根据引脚间距和标注位置设定 `maxDistance`（mil）。逐项复核 `reasons` 与 `nearby`，检查 `uncheckedPads` 中是否有漏标引脚。共用标题、引线和封装内的方向图形另行查看。
+
 核对目标 PCB 和工艺要求，将同一个 `padClearance`（mil）传给丝印检查与移动工具。用 `pcb_review_silkscreen` 检查位号完整性、重复文字和可精简参数，按工程要求传入 `minFontSize`、`minLineWidth`。再用 `pcb_get_silkscreens` 开启 `includeConflicts` 定位问题。
 
 指定 `documentUuid`，根据装配视角选择 `allowedRotations`，用 `pcb_preview_silkscreen` 预览。逐项核对建议外框与所属器件、相邻引脚和板边的关系。确认可以修改且建议位置无歧义后，使用相同参数调用 `pcb_auto_silkscreen`，将实际位置与预览逐项比对。核对所属引脚后再用 `pcb_move_silkscreen` 调整单条标注。空间不足时预留标注区域或用短引线，保持字高和笔画符合工艺要求。锁定项仍冲突时保留锁定并记录位置。

@@ -2,7 +2,7 @@
 
 import { edaApi } from '../eda';
 import { boxInside, boxIntersects, round3, toFinite, type Box } from './util';
-import { getBoardBoundingBox, getSelectedPrimitiveIdSet, primitiveBox } from './pcb-state';
+import { getBoardBoundingBox, getPads, getSelectedPrimitiveIdSet, primitiveBox } from './pcb-state';
 
 /** EDA 的层 ID：3 顶层丝印，4 底层丝印 */
 const SILKSCREEN_LAYERS = new Set<number>([3, 4]);
@@ -299,6 +299,58 @@ async function readSilkscreens(params?: SilkQuery): Promise<{
 
 export async function getSilkscreens(params?: SilkQuery): Promise<any> {
   return (await readSilkscreens(params)).result;
+}
+
+type PinLabel = { padNumber: string; text: string; expectedNet?: string };
+
+export async function reviewPinLabels(params: {
+  guard?: Guard; designator: string; layer: number; labels: PinLabel[];
+  maxDistance: number; padClearance: number;
+}) {
+  if (!params.guard) throw new Error('请指定接口标注所在的 PCB');
+  const { result, obstacles } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
+  if (!obstacles) throw new Error('缺少丝印外框检查结果');
+  await params.guard();
+  const { pads }: { pads: { primitiveId: string; parentPrimitiveId: string; padNumber: string; net: string }[] } =
+    await getPads({ designator: params.designator, limit: Number.MAX_SAFE_INTEGER });
+  if (!pads.length) throw new Error(`没有找到 ${params.designator} 的焊盘`);
+  if (new Set(pads.map(p => p.parentPrimitiveId)).size !== 1) throw new Error('接口位号对应多个元件');
+  const boxes = new Map(obstacles.pads.map(pad => [pad.primitiveId, pad.box]));
+  const pins = pads.map(pad => ({ ...pad, padNumber: String(pad.padNumber) }));
+  const requested = new Set(params.labels.map(label => label.padNumber));
+  if (requested.size !== params.labels.length) throw new Error('检查清单中存在重复的焊盘编号');
+  const uncheckedPads = pins.filter(pin => !requested.has(pin.padNumber))
+    .map(({ primitiveId, padNumber, net }) => ({ primitiveId, padNumber, net }));
+  function distanceTo(box: Box, pin: typeof pins[number]) {
+    const target = boxes.get(pin.primitiveId);
+    if (!target) throw new Error('焊盘列表已变化，请重新检查');
+    return padDistance(box, target);
+  }
+  const rows = params.labels.map(label => {
+    const targets = pins.filter(pin => pin.padNumber === label.padNumber);
+    if (targets.length !== 1) throw new Error(`${params.designator} 的焊盘 ${label.padNumber} 不存在或不唯一`);
+    const target = targets[0];
+    const reasons: string[] = [];
+    if (label.expectedNet !== undefined && target.net !== label.expectedNet) reasons.push('焊盘网络与要求不符');
+    const matches = [];
+    for (const item of result.silkscreens) {
+      if (item.layer !== params.layer || item.text.trim() !== label.text) continue;
+      const distance = distanceTo(item.bbox, target);
+      if (distance > params.maxDistance) continue;
+      const nearby = pins.filter(pin => pin !== target)
+        .map(pin => ({ padNumber: pin.padNumber, net: pin.net, distance: distanceTo(item.bbox, pin) }))
+        .filter(pin => pin.distance <= distance + 0.001);
+      matches.push({ primitiveId: item.primitiveId, locked: item.locked, distance, nearby, conflicts: item.conflicts });
+    }
+    if (!matches.length) reasons.push('指定面与距离内缺少完整标注');
+    if (matches.length > 1) reasons.push('附近存在多条同名标注');
+    if (matches.some(m => m.nearby.length)) reasons.push('同一元件的其他焊盘更近或等距');
+    if (matches.some(m => m.conflicts.length)) reasons.push('标注存在几何冲突');
+    return { ...label, net: target.net, padId: target.primitiveId, matches, reasons };
+  });
+  await params.guard();
+  return { designator: params.designator, layer: params.layer, maxDistance: params.maxDistance,
+    padClearance: result.padClearance, rows, uncheckedPads, reviewCount: rows.filter(row => row.reasons.length).length };
 }
 
 export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number }) {
