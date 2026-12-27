@@ -185,6 +185,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `candidates` 列出二维检查中未发现遮挡的方向。结合装配顺序及实物复核焊盘露出面积、工具倾角、器件高度和夹具。
 
+返修时用 `occupiedZones` 填入焊接面上的夹具、线束和已安装插头，格式与接线检查相同。被占用的方向会在 `directions[].blockedBy` 列出具体障碍物，并从候选中排除。翻板后按新的焊接面重新确定占用范围。
+
 ### 接线与插拔空间
 
 用 `pcb_review_connector_access` 指定 `documentUuid`、接口位号 `designator`、操作面 `side`（1 顶面，2 底面）。按实际配合图和工具尺寸在 `zones` 中分别列出进线、插拔、紧固和解锁所需的矩形。

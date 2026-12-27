@@ -63,6 +63,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
   server.tool('pcb_review_solder_access', '只读筛查手焊和返修的烙铁接近方向，按焊盘列出邻件与其他焊盘的遮挡', {
     documentUuid: name, designator: name,
     side: z.union([z.literal(1), z.literal(2)]).describe('烙铁所在面，1 顶面，2 底面'),
+    occupiedZones,
     reachMm: size.describe('从焊盘外框向外检查的长度 (mm)'),
     widthMm: size.describe('烙铁头或吸锡带需要的操作宽度 (mm)'),
     body: footprintBox.optional().describe('元件安装面上本体的实际占用范围，按 PCB 坐标填写'),

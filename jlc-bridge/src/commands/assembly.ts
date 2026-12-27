@@ -87,9 +87,10 @@ export async function connectorAccess(params: {
 export async function solderAccess(params: {
   designator: string; side: number; reachMm: number; widthMm: number;
   body?: FootprintBox;
+  occupiedZones?: OccupiedZone[];
 }) {
   const { designator, side, reachMm, widthMm } = params;
-  const assembly = await readAssembly(designator, side);
+  const assembly = await readAssembly(designator, side, params.occupiedZones);
   const reach = reachMm / 0.0254;
   const body = params.body && locate(assembly.targets, params.body);
   const sameSide = side === assembly.target.layer;
@@ -112,10 +113,11 @@ export async function solderAccess(params: {
       bodyOverlap: sameSide ? (body ? boxIntersects(zone, body.boundsMil) : null) : false,
     }));
     return { ...pad, directions,
-      candidates: directions.filter(d => !d.bodyOverlap && !d.components.length && !d.pads.length).map(d => d.direction) };
+      candidates: directions.filter(d => !d.bodyOverlap && !d.components.length && !d.pads.length && !d.blockedBy.length)
+        .map(d => d.direction) };
   });
   return { designator, side, reachMm, widthMm, rows, componentLayer: assembly.target.layer,
-    body, bodyChecked: sameSide && !!body,
+    body, bodyChecked: sameSide && !!body, occupied: assembly.occupied,
     note: (sameSide && !body ? '尚未检查本体遮挡，请提供 body 或逐脚复核。' : '') +
       '按 PCB 坐标从焊盘外框向外检查。另查焊盘露出面积、引脚高度、工具角度和夹具。' };
 }
