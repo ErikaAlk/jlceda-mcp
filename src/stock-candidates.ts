@@ -56,7 +56,8 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
     return { index, need, candidates };
   });
   requests.sort((a, b) => a.candidates.length - b.candidates.length);
-  const result = new Map<number, object[]>();
+  const result = new Map<number, { quantity: number; item: Stock; match: string; review: string[] }[]>();
+  let suggestedQuantity = 0;
   for (const { index, need, candidates } of requests) {
     let pending = boards;
     const suggestions = [];
@@ -69,8 +70,9 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
         review: [...need.warnings, ...part.warnings, ...check.reasons, '请核对封装、引脚和器件额定参数'] });
       batch.free -= quantity;
       pending -= quantity;
+      suggestedQuantity += quantity;
     }
     result.set(index, suggestions);
   }
-  return result;
+  return { byRow: result, suggestedQuantity };
 }

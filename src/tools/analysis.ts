@@ -93,12 +93,14 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const rows = [
         ...checked.filter(row => row.shortage > 0),
         ...unchecked.map(({ designator, ...info }, index) => ({ ...info, designators: [designator],
-          suggestions: suggestions?.get(index),
+          suggestions: suggestions?.byRow.get(index),
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
       ];
       return result(rows, args, { ...meta, boards: args.boards, excluded,
         required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
+        suggestedQuantity: suggestions?.suggestedQuantity,
+        withoutCandidate: suggestions && unchecked.length * args.boards - suggestions.suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {

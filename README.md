@@ -103,6 +103,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 如需查找待核对物料的替代候选，可在库存配置中设置 `corePath`，指向本机库存管家的 `assets/core.js` 绝对路径。MCP 会执行这个模块，只使用可信的本地文件。重启后，`inventory_bom` 在 `suggestions` 中列出封装一致的同型号库存，以及电阻、电容、电感和晶振的同规格候选。计算会先扣除原料号需求，再按剩余数量分配候选。候选仍需复核，不计入已确认库存。
 
+启用规格匹配后，`suggestedQuantity` 是待核对需求中已有候选的件数，`withoutCandidate` 是尚未找到候选的件数。两者相加等于 `uncheckedQuantity`，汇总数字覆盖整板所有分页。
+
 ### 常用工具
 
 | 组 | 工具 |
