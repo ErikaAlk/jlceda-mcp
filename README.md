@@ -110,7 +110,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 配置 `corePath` 后，`device_search` 还会在本机比对缺少立创料号的库存。类别、厂家型号和封装匹配且没有已知规格冲突时，`modelCandidate.batches` 列出待核对批次。已确认数量相同时优先显示有候选的器件。候选数量不计入 `inventory`，同一库存批次可能匹配多个器件，选用前请核对品牌、封装、参数和引脚。
 
-库存型号匹配会结合商城品名检查额定参数，晶振负载电容与需求不一致时排除该批次。
+库存型号匹配会结合商城品名检查额定参数。器件搜索和 BOM 匹配都会排除晶振负载电容或 LED 颜色与需求冲突的候选。
 
 启用规格匹配后，`suggestedQuantity` 是待核对需求中已有候选的件数，`withoutCandidate` 是尚未找到候选的件数。两者相加等于 `uncheckedQuantity`，汇总数字覆盖整板所有分页。
 

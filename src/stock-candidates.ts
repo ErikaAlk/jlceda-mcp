@@ -10,11 +10,13 @@ interface Part {
   key: string;
   valueKey: string;
   valueNum: number | null;
+  color: string | null;
   mpnReal: string;
   unitAssumed: boolean;
   warnings: string[];
 }
 interface Core {
+  extractSpecs(text: string, cls: string): { color: string | null };
   parseFrequency(value: string): { hz: number } | null;
   normalizePart(raw: object): Part;
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
@@ -137,6 +139,13 @@ function normalizeStock(core: Core, item: Stock) {
   return normalizeForMatch(core, { ...item, loadCap: item.load_cap });
 }
 
+function hasConflict(core: Core, need: Part, part: Part) {
+  if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return true;
+  if (need.cls !== 'LED' || !need.color || !part.color) return false;
+  const color = (value: string) => core.extractSpecs(value, 'LED').color ?? value;
+  return color(need.color) !== color(part.color);
+}
+
 export function modelCandidates(corePath: string, items: Stock[], devices: ModelRequest[]) {
   const core = loadCore(corePath);
   const stock = items.filter(item => item.qty > 0 && !item.lcsc.trim() && item.mpn && item.footprint)
@@ -146,7 +155,7 @@ export function modelCandidates(corePath: string, items: Stock[], devices: Model
     if (!need.pkg || !need.mpnReal || /^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)) return [];
     return stock.flatMap(({ item, part }) => {
       if (part.mpnReal !== need.mpnReal || part.pkg !== need.pkg || part.cls !== need.cls) return [];
-      if (part.valueKey && need.valueKey && part.valueKey !== need.valueKey) return [];
+      if (hasConflict(core, need, part)) return [];
       const check = core.checkSpecs(need, part);
       if (check.ok === false) return [];
       return [{ mpn: item.mpn, brand: item.brand, footprint: item.footprint, quantity: item.qty,
@@ -225,7 +234,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
       const equivalent = ['R', 'C', 'L', 'XTAL'].includes(need.cls) &&
         !!need.valueKey && need.key === part.key && !need.unitAssumed && !part.unitAssumed;
       if (!sameModel && !equivalent) return [];
-      if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return [];
+      if (hasConflict(core, need, part)) return [];
       const check = core.checkSpecs(need, part);
       if (check.ok === false) return [];
       return [{ batch, sameModel, check }];
