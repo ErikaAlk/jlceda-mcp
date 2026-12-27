@@ -1,6 +1,6 @@
 import { delay, edaApi } from '../eda';
 import { getPads } from './pcb-state';
-import { moveComponent, routeTrack } from './pcb-edit';
+import { moveComponent, openDocument, routeTrack } from './pcb-edit';
 import { getNetlist } from './schematic';
 import { encodeBase64FromArrayBuffer } from './util';
 
@@ -225,6 +225,29 @@ export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
     return { size: file.size, base64 };
   },
   design_context: context,
+  pcb_net_snapshot: async ({ documentUuid }) => {
+    const { projectUuid, boards, document } = await context();
+    const board = boards.find((b: { pcb?: { uuid: string } }) => b.pcb?.uuid === documentUuid);
+    const pages: { uuid: string }[] | undefined = board?.schematic?.page;
+    const fromPcb = document?.documentType === 3 && document.uuid === documentUuid;
+    const pageUuid = fromPcb ? pages?.[0]?.uuid :
+      document?.documentType === 1 && pages?.find(p => p.uuid === document.uuid)?.uuid;
+    if (!projectUuid || !documentUuid || !pageUuid) throw new Error('请打开目标 PCB 或同板原理图页，并核对原理图关联');
+    const pcb = { projectUuid, documentUuid };
+    const page = { projectUuid, documentUuid: pageUuid };
+    if (fromPcb) {
+      await active(pcb, 3);
+      await openDocument({ uuid: pageUuid });
+    }
+    await active(page, 1);
+    const { netlist } = await getNetlist({ type: 'JLCEDA', raw: true });
+    await active(page, 1);
+    await openDocument({ uuid: documentUuid });
+    await active(pcb, 3);
+    const { pads, totalPads } = await getPads({ limit: Number.MAX_SAFE_INTEGER });
+    await active(pcb, 3);
+    return { projectUuid, documentUuid, pageUuid, netlist, pads, totalPads };
+  },
   design_new_board: newBoard,
   design_save: async p => {
     const doc = await active(p);
