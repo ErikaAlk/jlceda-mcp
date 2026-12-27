@@ -122,6 +122,17 @@ export async function relocateComponent(params: {
   }
   const { id: targetId, row: targetRow } = await findComponentRow(params.designator);
   const componentLocked = targetRow.getState_PrimitiveLock();
+  const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
+  const to = { ...move, rotation: move.rotation ?? from.rotation };
+  const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
+    Math.abs((from.rotation - to.rotation) % 360) < 1e-7;
+  if (unchanged) {
+    if (params.guard) await params.guard();
+    if (preview) return { designator: params.designator, componentId: targetId, from, to,
+      unchanged, componentLocked, lockedTracks: [], canMove: !componentLocked, affectedTracks: [], netsToReroute: [] };
+    return { moved: null, designator: params.designator, unchanged, ...from,
+      deletedTracks: [], deletedTrackCount: 0, netsToReroute: [] };
+  }
   if (componentLocked && !preview) throw new Error(`元件被锁定：${params.designator}`);
 
   // 元件一个焊盘都没有时 EDA 返回 undefined
@@ -169,8 +180,7 @@ export async function relocateComponent(params: {
     if (params.guard) await params.guard();
     return {
       designator: params.designator, componentId: targetId,
-      from: { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() },
-      to: { ...move, rotation: move.rotation ?? targetRow.getState_Rotation() },
+      from, to, unchanged,
       componentLocked, lockedTracks: locked, canMove: !componentLocked && locked.length === 0,
       affectedTracks: tracks.map(track => ({ id: track.getState_PrimitiveId(),
         type: track.getState_PrimitiveType(), net: track.getState_Net(), layer: track.getState_Layer() })),

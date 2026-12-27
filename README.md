@@ -114,6 +114,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 调用 `pcb_preview_relocation`，例如 `{"designator":"R1","x":700,"y":300}`，单位为 mil。查看受影响的走线 ID、网络、层和锁定状态。预览只读，`canMove` 仅表示锁定检查结果。确认后使用 `pcb_relocate_component`，再检查目标间距和需要重布的网络。
 
+位置不变且角度相同（含整圈旋转）时，预览和搬迁均返回 `unchanged: true`，保留原有走线。
+
 ### 常用工具
 
 | 组 | 工具 |
@@ -198,7 +200,7 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 
 ### 未发布
 
-新增 `pcb_preview_relocation`，支持在移动前检查需要断开的走线和锁定情况。
+新增 `pcb_preview_relocation`，支持在移动前检查需要断开的走线和锁定情况。修复原位搬迁会删除走线的问题。
 
 整板核对可按库位列出原料号取料清单，并调用本地库存管家的规格匹配模块查询替代候选。多个位号需要同一批库存时，会在符合条件的批次间重新分配，尽量满足更多需求。
 
