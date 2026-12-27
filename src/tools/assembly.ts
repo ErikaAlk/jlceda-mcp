@@ -31,7 +31,7 @@ const footprintBox = z.object({
   widthMm: size.describe('沿 X 轴的宽度 (mm)'),
   heightMm: size.describe('沿 Y 轴的长度 (mm)'),
 });
-const occupiedZones = z.array(footprintBox.extend({
+export const occupiedZones = z.array(footprintBox.extend({
   label: name.describe('障碍物名称，例如相邻插头或安装柱'),
   designator: name.optional().describe('定位焊盘所属位号，默认当前目标'),
 })).max(100).optional().describe('仅填写本次操作面上实际占用的区域，按 PCB 坐标定位');

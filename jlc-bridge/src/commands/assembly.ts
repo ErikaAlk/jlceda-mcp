@@ -8,22 +8,27 @@ type Pad = {
 };
 type Component = { primitiveId: string; designator: string; layer: number; bbox: Box };
 
-type OccupiedZone = FootprintBox & { label: string; designator?: string };
+export type OccupiedZone = FootprintBox & { label: string; designator?: string };
+type Anchor = Pick<Pad, 'primitiveId' | 'parentPrimitiveId' | 'designator' | 'padNumber'> & { bbox?: Box };
 
-function padsOf(pads: Pad[], designator: string) {
+export function padsOf<T extends Anchor>(pads: T[], designator: string) {
   const targets = pads.filter(p => p.designator.toUpperCase() === designator.toUpperCase());
   if (!targets.length) throw new Error(`找不到 ${designator} 的焊盘`);
   if (new Set(targets.map(p => p.parentPrimitiveId)).size !== 1) throw new Error(`位号 ${designator} 对应多个元件`);
   return targets;
 }
 
-async function readAssembly(designator: string, side: number, occupiedZones: OccupiedZone[] = []) {
-  const { pads }: { pads: Pad[] } = await getPads({ includeBBox: true, limit: Number.MAX_SAFE_INTEGER });
-  const targets = padsOf(pads, designator);
-  const occupied = occupiedZones.map((zone, index) => {
+export function locateOccupied(pads: Anchor[], targets: Anchor[], occupiedZones: OccupiedZone[] = []) {
+  return occupiedZones.map((zone, index) => {
     const anchors = zone.designator ? padsOf(pads, zone.designator) : targets;
     return { index, label: zone.label, designator: anchors[0].designator, ...locate(anchors, zone) };
   });
+}
+
+async function readAssembly(designator: string, side: number, occupiedZones: OccupiedZone[] = []) {
+  const { pads }: { pads: Pad[] } = await getPads({ includeBBox: true, limit: Number.MAX_SAFE_INTEGER });
+  const targets = padsOf(pads, designator);
+  const occupied = locateOccupied(pads, targets, occupiedZones);
   const owner = targets[0].parentPrimitiveId;
   const components: Component[] = [];
   const rows: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
@@ -54,10 +59,11 @@ type FootprintBox = {
   padNumber: string; dxMm: number; dyMm: number; widthMm: number; heightMm: number;
 };
 
-function locate(targets: Pad[], zone: FootprintBox) {
+function locate(targets: Anchor[], zone: FootprintBox) {
   const anchors = targets.filter(p => String(p.padNumber) === zone.padNumber);
   if (anchors.length !== 1) throw new Error(`定位焊盘 ${zone.padNumber} 不存在或不唯一`);
   const anchor = anchors[0];
+  if (!anchor.bbox) throw new Error('定位焊盘缺少外框，请重新检查');
   const x = (anchor.bbox.minX + anchor.bbox.maxX) / 2 + zone.dxMm / 0.0254;
   const y = (anchor.bbox.minY + anchor.bbox.maxY) / 2 + zone.dyMm / 0.0254;
   const hx = zone.widthMm / 0.0254 / 2, hy = zone.heightMm / 0.0254 / 2;
