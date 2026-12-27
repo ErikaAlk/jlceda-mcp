@@ -80,7 +80,7 @@ async function writeComponentMove(
   // getAll 给的对象本来就是异步模式。同步模式下 reset() 和 setState_* 每改一个字段都会调一次 done()，同样不 await
   row.toAsync();
   await row.reset();
-  if (expected && (row.getState_Designator() !== designator || !samePlacement(placement(row), expected))) {
+  if (row.getState_Designator() !== designator || (expected && !samePlacement(placement(row), expected))) {
     throw new Error('元件位号、位置或角度已改变，请重新预览');
   }
   if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
@@ -105,8 +105,18 @@ export async function moveComponent(params: {
 }): Promise<any> {
   const move = readComponentMove(params);
   const { row } = await findComponentRow(params.designator);
-  const rotation = await writeComponentMove(params.designator, row, move, params.guard);
-  return { moved: params.designator, x: move.x, y: move.y, rotation };
+  const primitiveId = row.getState_PrimitiveId();
+  const before = placement(row);
+  const layer = row.getState_Layer();
+  await writeComponentMove(params.designator, row, move, params.guard, before);
+  if (params.guard) await params.guard();
+  const read: IPCB_PrimitiveComponent | undefined = await edaApi().pcb_PrimitiveComponent.get(primitiveId);
+  if (params.guard) await params.guard();
+  if (!read || read.getState_PrimitiveId() !== primitiveId || read.getState_Designator() !== params.designator ||
+      read.getState_Layer() !== layer || !samePlacement(placement(read), { ...move, rotation: move.rotation ?? before.rotation })) {
+    throw new Error(`无法确认 ${params.designator} 的移动结果，请核对画布`);
+  }
+  return { moved: params.designator, primitiveId, layer, ...placement(read) };
 }
 
 /**
