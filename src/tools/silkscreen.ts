@@ -6,9 +6,9 @@ import { BridgeLink } from '../link.js';
 import { checkedPcbCommand } from './pcb-target.js';
 import { occupiedZones } from './assembly.js';
 
-type GerberOptions = { documentUuid?: string; padClearance: number; edgeClearance?: number; drillClearance?: number };
+type GerberOptions = { documentUuid?: string; padClearance: number; edgeClearance?: number; drillClearance?: number; maskBridge?: number };
 
-async function reviewGerber(data: Buffer, { padClearance, edgeClearance, drillClearance }: GerberOptions) {
+async function reviewGerber(data: Buffer, { padClearance, edgeClearance, drillClearance, maskBridge }: GerberOptions) {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const python = process.env.JLC_GERBER_PYTHON ?? join(root, '.project', 'gerber',
     process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
@@ -17,6 +17,7 @@ async function reviewGerber(data: Buffer, { padClearance, edgeClearance, drillCl
     const args = ['-I', '-X', 'utf8', join(root, 'tools', 'gerber.py'), String(padClearance)];
     if (edgeClearance !== undefined) args.push('--edge', String(edgeClearance));
     if (drillClearance !== undefined) args.push('--drill', String(drillClearance));
+    if (maskBridge !== undefined) args.push('--mask-bridge', String(maskBridge));
     const child = execFile(python, args,
       { windowsHide: true, timeout: 90000, maxBuffer: 1024 ** 2 }, (error, stdout, stderr) => {
         if (error) return reject(new Error(`制造层检查失败，请核对本机 Gerber 依赖与图层：${stderr.trim().split('\n').at(-1) || error.code}`));
@@ -35,6 +36,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     documentUuid, padClearance,
     edgeClearance: z.number().finite().nonnegative().optional().describe('检查与板框及闭合内切口的间距 (mil)，0 检查接触和越界'),
     drillClearance: z.number().finite().nonnegative().optional().describe('检查与贯穿钻孔的间距 (mil)，0 检查接触和覆盖'),
+    maskBridge: z.number().finite().nonnegative().optional().describe('独立阻焊开窗之间的最小阻焊桥宽度 (mil)，按制造要求提供'),
   }, async (params: GerberOptions) => {
     const reply = await checkedPcbCommand(bridge, 'gerber_layers', params);
     const { base64, size, projectUuid, documentUuid } = z.object({

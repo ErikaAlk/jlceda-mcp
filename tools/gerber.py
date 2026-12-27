@@ -156,7 +156,34 @@ def drill_layers(archive):
     return drills
 
 
-def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=None, drill_minimum=None):
+def check_bridges(mask, minimum):
+    regions = geo.get_parts(mask)
+    result = dict(requiredMm=minimum, openingCount=len(regions), issues=[], issueCount=0,
+                  note='仅核对独立开窗的最近邻。已连成一片的开窗需要另查。')
+    if len(regions) < 2:
+        return dict(result, status='独立开窗不足两个')
+    tree = geo.STRtree(regions)
+    indices, distances = tree.query_nearest(regions, exclusive=True, all_matches=False, return_distance=True)
+    issues = []
+    pairs = set()
+    for index in distances.argsort(kind='stable'):
+        distance = float(distances[index])
+        if distance > minimum + 2 * ERROR_MM:
+            break
+        pair = tuple(sorted(indices[:, index]))
+        if pair in pairs:
+            continue
+        pairs.add(pair)
+        if len(issues) < 100:
+            a, b = regions[pair[0]], regions[pair[1]]
+            kind = '阻焊桥过窄' if distance < minimum - 2 * ERROR_MM else '接近误差边界'
+            issues.append(dict(kind=kind, distanceMm=distance, endpointsMm=list(geo.shortest_line(a, b).coords),
+                               openingBoundsMm=[a.bounds, b.bounds]))
+    return dict(result, status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
+                issueCount=len(pairs), issues=issues)
+
+
+def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=None, drill_minimum=None, bridge_minimum=None):
     ink, strokes = layer(archive, silk_ext)
     tree = geo.STRtree(geo.get_parts(ink))
     mask, openings = layer(archive, mask_ext)
@@ -171,6 +198,8 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=Non
         }
     result.update(check_openings(tree, mask, minimum, '阻焊开窗为空'))
     checks = {'阻焊开窗': result}
+    if bridge_minimum is not None:
+        checks['阻焊桥'] = result['maskBridge'] = check_bridges(mask, bridge_minimum)
     if board is not None:
         checks['板边'] = result['edges']
     checks.update(result.get('drills', {}))
@@ -210,17 +239,20 @@ def main():
     parser.add_argument('pad', type=float)
     parser.add_argument('--edge', type=float)
     parser.add_argument('--drill', type=float)
+    parser.add_argument('--mask-bridge', type=float)
     args = parser.parse_args()
     minimum = args.pad * 0.0254
     edge_minimum = args.edge * 0.0254 if args.edge is not None else None
     drill_minimum = args.drill * 0.0254 if args.drill is not None else None
+    bridge_minimum = args.mask_bridge * 0.0254 if args.mask_bridge is not None else None
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as archive:
         board = board_outline(read_layer(archive, '.GKO')) if edge_minimum is not None else None
         drills = drill_layers(archive) if drill_minimum is not None else None
         result = dict(requiredMm=minimum, arcToleranceMm=ERROR_MM,
-                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum, drills, drill_minimum),
-                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum, drills, drill_minimum))
-    result['unchecked'] = [name for name, limit in [('板边', edge_minimum), ('贯穿钻孔', drill_minimum)] if limit is None]
+                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum, drills, drill_minimum, bridge_minimum),
+                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum, drills, drill_minimum, bridge_minimum))
+    limits = [('板边', edge_minimum), ('贯穿钻孔', drill_minimum), ('阻焊桥', bridge_minimum)]
+    result['unchecked'] = [name for name, limit in limits if limit is None]
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 

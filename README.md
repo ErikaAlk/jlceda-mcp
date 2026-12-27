@@ -274,6 +274,8 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 
 先查看 `unchecked` 中未启用的检查，以及 `top.reviewRequired` 和 `bottom.reviewRequired` 中有冲突或图层为空的项目。每面的 `status` 和 `issueCount` 只描述阻焊开窗检查。
 
+按板厂要求填写 `maskBridge`（mil），查看两面各自的 `maskBridge.minimumMm`。对每个独立开窗检查一个最近邻，按开窗对去重，列出最窄的 100 处及两侧端点 `endpointsMm`。合并开窗内部缺少的阻焊桥需要结合铜层另行核对。
+
 传入 `edgeClearance`（mil）可按 `.GKO` 的切割中心线检查板边，设为 0 时检查接触和越界。支持直线、圆弧、凹边和闭合内切口。未闭合或相交的轮廓会中止检查。分别查看 `top.edges` 和 `bottom.edges`，每面按连通的丝印区域计数，优先列出越界区域。
 完全位于板外或切口内的图形会标记为越界，距离表示图形到最近轮廓的实际距离。
 
