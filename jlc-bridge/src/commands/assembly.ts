@@ -8,11 +8,22 @@ type Pad = {
 };
 type Component = { primitiveId: string; designator: string; layer: number; bbox: Box };
 
-async function readAssembly(designator: string, side: number) {
-  const { pads }: { pads: Pad[] } = await getPads({ includeBBox: true, limit: Number.MAX_SAFE_INTEGER });
+type OccupiedZone = FootprintBox & { label: string; designator?: string };
+
+function padsOf(pads: Pad[], designator: string) {
   const targets = pads.filter(p => p.designator.toUpperCase() === designator.toUpperCase());
   if (!targets.length) throw new Error(`找不到 ${designator} 的焊盘`);
-  if (new Set(targets.map(p => p.parentPrimitiveId)).size !== 1) throw new Error('目标位号对应多个元件');
+  if (new Set(targets.map(p => p.parentPrimitiveId)).size !== 1) throw new Error(`位号 ${designator} 对应多个元件`);
+  return targets;
+}
+
+async function readAssembly(designator: string, side: number, occupiedZones: OccupiedZone[] = []) {
+  const { pads }: { pads: Pad[] } = await getPads({ includeBBox: true, limit: Number.MAX_SAFE_INTEGER });
+  const targets = padsOf(pads, designator);
+  const occupied = occupiedZones.map((zone, index) => {
+    const anchors = zone.designator ? padsOf(pads, zone.designator) : targets;
+    return { index, label: zone.label, designator: anchors[0].designator, ...locate(anchors, zone) };
+  });
   const owner = targets[0].parentPrimitiveId;
   const components: Component[] = [];
   const rows: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
@@ -25,7 +36,7 @@ async function readAssembly(designator: string, side: number) {
   }
   const target = components.find(c => c.primitiveId === owner);
   if (!target || target.designator !== targets[0].designator) throw new Error('元件信息已变化，请重新检查');
-  return { targets, target, components: components.filter(c => c !== target),
+  return { targets, target, occupied, components: components.filter(c => c !== target),
     pads: pads.filter(p => p.layer === side || p.hole !== null || p.layer === 12) };
 }
 
@@ -34,7 +45,9 @@ function obstacles(box: Box, assembly: Awaited<ReturnType<typeof readAssembly>>,
     .map(({ primitiveId, designator }) => ({ primitiveId, designator }));
   const pads = assembly.pads.filter(p => !exclude.has(p.primitiveId) && boxIntersects(box, p.bbox))
     .map(({ primitiveId, designator, padNumber, net }) => ({ primitiveId, designator, padNumber, net }));
-  return { components, pads };
+  const blockedBy = assembly.occupied.filter(o => boxIntersects(box, o.boundsMil))
+    .map(({ index, label }) => ({ index, label }));
+  return { components, pads, blockedBy };
 }
 
 type FootprintBox = {
@@ -55,9 +68,10 @@ function locate(targets: Pad[], zone: FootprintBox) {
 
 export async function connectorAccess(params: {
   designator: string; side: number; zones: (FootprintBox & { purpose: string })[];
+  occupiedZones?: OccupiedZone[];
 }) {
   const { designator, side, zones } = params;
-  const assembly = await readAssembly(designator, side);
+  const assembly = await readAssembly(designator, side, params.occupiedZones);
   const exclude = new Set(assembly.targets.map(p => p.primitiveId));
   const rows = zones.map(zone => {
     const position = locate(assembly.targets, zone);
@@ -65,8 +79,9 @@ export async function connectorAccess(params: {
   });
   const reasons = side === assembly.target.layer ? [] : ['操作面与元件安装面不同，请核对反向安装及实际插接方向'];
   return { designator, side, componentLayer: assembly.target.layer, rows, reasons,
-    reviewCount: rows.filter(row => reasons.length || row.components.length || row.pads.length).length,
-    note: '二维检查不包含目标接口自身、外壳或其他插头的配合件。请另查高度、工具转动、线束弯曲和插拔路径。' };
+    occupied: assembly.occupied,
+    reviewCount: rows.filter(row => reasons.length || row.components.length || row.pads.length || row.blockedBy.length).length,
+    note: '目标接口自身和板外物件仅按提供的占用范围检查。请另查高度、工具转动、线束弯曲和插拔路径。' };
 }
 
 export async function solderAccess(params: {

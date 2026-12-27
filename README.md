@@ -192,6 +192,8 @@ jlc-bridge/build/jlc-bridge.eext
 每个区域填写用途 `purpose` 和定位焊盘 `padNumber`。从焊盘外框中心沿 PCB 坐标轴偏移 `dxMm`、`dyMm` 得到区域中心，`widthMm`、`heightMm` 分别为沿 X、Y 的尺寸。所有输入均为毫米，底面也沿用 PCB 坐标。返回的 `boundsMil` 可直接与画布坐标比较。邻件和其他焊盘的外框只作二维筛查，另核实插头、外壳和工具的完整运动。
 当操作面与安装面不同时，`reasons` 会提示核实实际插接方向，所有区域仍按指定面检查并列入复核数量。
 
+检查插好相邻线束后的可操作性时，把当前操作面上已占用的区域填入 `occupiedZones`。每项填写 `label`、定位焊盘和相同的偏移与尺寸，可用 `designator` 指定其他元件作为定位基准。按实物提供插头、固定柱和壳体等投影。返回的 `occupied` 列出位置，各操作区的 `blockedBy` 列出接触或重叠的项目及从零开始的序号。
+
 ### 走线查询
 
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。

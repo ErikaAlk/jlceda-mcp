@@ -31,6 +31,10 @@ const footprintBox = z.object({
   widthMm: size.describe('沿 X 轴的宽度 (mm)'),
   heightMm: size.describe('沿 Y 轴的长度 (mm)'),
 });
+const occupiedZones = z.array(footprintBox.extend({
+  label: name.describe('障碍物名称，例如相邻插头或安装柱'),
+  designator: name.optional().describe('定位焊盘所属位号，默认当前目标'),
+})).max(100).optional().describe('仅填写本次操作面上实际占用的区域，按 PCB 坐标定位');
 const hole = z.object({
   shape: z.enum(['ROUND', 'SLOT']), diameter: size, metallization: z.boolean(),
   offsetX: z.number().finite(), offsetY: z.number().finite(),
@@ -51,6 +55,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
   server.tool('pcb_review_connector_access', '按端子、排针的实际接线方向检查进线、插拔、紧固和退线区域的二维遮挡', {
     documentUuid: name, designator: name,
     side: z.union([z.literal(1), z.literal(2)]).describe('操作面，1 顶面，2 底面'),
+    occupiedZones,
     zones: z.array(footprintBox.extend({
       purpose: name.describe('操作用途，例如进线、螺丝刀、按压解锁'),
     })).min(1).max(100),
