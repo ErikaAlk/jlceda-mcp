@@ -13,7 +13,8 @@ function result(target: { projectUuid: string; documentUuid: string }, data: Rec
   return { content: [{ type: 'text' as const, text: JSON.stringify({ ...data, ...target }) }] };
 }
 
-export function checkedPcbCommand(bridge: BridgeLink, action: string, args: Record<string, unknown>) {
+export function checkedPcbCommand(bridge: BridgeLink, action: string, args: Record<string, unknown>,
+  verify?: (data: Record<string, unknown>) => void) {
   return bridge.withinSession(async () => {
     const { documentUuid, ...params } = args;
     if (bridge.sessionId && directReads.has(action)) {
@@ -21,6 +22,7 @@ export function checkedPcbCommand(bridge: BridgeLink, action: string, args: Reco
         projectUuid: z.string().min(1), documentUuid: z.string().min(1), data: record,
       }).parse(await bridge.command('pcb_read_current', { action, documentUuid, params }));
       if (documentUuid && target.documentUuid !== documentUuid) throw new Error('当前文档与指定 PCB 不符');
+      verify?.(data);
       return result(target, data);
     }
     const context = await bridge.command('design_context') as {
@@ -29,6 +31,8 @@ export function checkedPcbCommand(bridge: BridgeLink, action: string, args: Reco
     if (context.document?.documentType !== 3) throw new Error('请打开目标 PCB');
     if (documentUuid && context.document.uuid !== documentUuid) throw new Error('当前文档与指定 PCB 不符');
     const target = { projectUuid: context.projectUuid, documentUuid: context.document.uuid };
-    return result(target, record.parse(await bridge.command('pcb_agent_checked', { ...target, action, params })));
+    const data = record.parse(await bridge.command('pcb_agent_checked', { ...target, action, params }));
+    verify?.(data);
+    return result(target, data);
   });
 }

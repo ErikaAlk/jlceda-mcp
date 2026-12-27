@@ -68,7 +68,17 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     widthMm: size.describe('烙铁头或吸锡带需要的操作宽度 (mm)'),
     body: footprintBox.optional().describe('元件安装面上本体的实际占用范围，按 PCB 坐标填写'),
     minContactMm: size.optional().describe('手焊所需最小接触长度，沿进烙铁方向从焊盘外缘向内量，适用轴向直角矩形贴片焊盘'),
-  }, params => checkedPcbCommand(bridge, 'solder_access', params));
+  }, params => checkedPcbCommand(bridge, 'solder_access', params, data => {
+    const direction = z.object({ blockedBy: z.array(z.unknown()), insufficientContact: z.boolean(),
+      contactMm: params.minContactMm === undefined ? allowance.optional() : allowance });
+    const row = z.union([z.object({ review: name }), z.object({ directions: direction.array().length(4) })]);
+    const report = z.object({ rows: row.array().min(1), componentLayer: z.number(), bodyChecked: z.boolean(),
+      occupied: z.array(z.unknown()).length(params.occupiedZones?.length ?? 0) }).safeParse(data);
+    if (!report.success || data.minContactMm !== params.minContactMm ||
+        data.bodyChecked !== (!!params.body && data.componentLayer === params.side)) {
+      throw new Error('手焊检查结果缺少本体、接触长度或占用区域信息，请更新 JLC MCP 扩展后重新检查');
+    }
+  }));
   server.tool('pcb_review_insertion', '只读核对端子和排针的圆孔插装余量，按最大引脚截面和最小成品孔计算。尺寸单位为毫米。', {
     documentUuid: name, designator: name.describe('端子或排针位号'),
     padNumbers: z.array(name).min(1).optional().describe('相同截面的引脚编号，省略时逐项检查全部焊盘'),

@@ -183,6 +183,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 手焊插装检查
 
+手焊空间检查会核对扩展返回的本体检查状态、占用区域数量及指定的接触长度。返回信息不完整时请更新扩展并重新检查。
+
 调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。
 
 全部尺寸按毫米输入。根据加工资料填写设计孔径与最小成品孔径之差 `holeReductionMm`。按孔位和引脚公差填写最大相对偏心 `radialOffsetMm`，另给出最小直径余量 `minClearanceMm`。工具用最小成品孔径减去圆针最大直径或矩形针最大对角线，再减去两倍偏心，得到 `clearanceMm`。检查 `reasons` 和 `uncheckedPads`，槽孔、贴片和非金属化孔均需另行核对。
