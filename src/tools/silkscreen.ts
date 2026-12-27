@@ -55,6 +55,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     padClearance,
     documentUuid, onlyConflicted: z.boolean().default(true).describe('仅检查有冲突的移动目标'),
     maxMoves: z.number().int().positive().default(80).describe('最多移动的位号数量'),
+    maxRadius: z.number().finite().min(0).max(768).optional().describe('位号锚点最大位移 (mil)，默认 96，0 仅允许旋转'),
     allowedRotations: z.array(z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]))
       .min(1).max(4).optional().describe('移动后允许的阅读角度（度），按偏好顺序列出'),
   };
@@ -62,7 +63,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'preview_silkscreen', params));
   server.tool('pcb_auto_silkscreen', '自动避让元件位号，保留接口标注和方向提示，返回剩余冲突', placement,
     (params: Record<string, unknown>) => checkedPcbCommand(bridge,
-      params.allowedRotations ? 'auto_silkscreen_oriented' : 'auto_silkscreen_checked', params));
+      params.allowedRotations || params.maxRadius !== undefined ? 'auto_silkscreen_oriented' : 'auto_silkscreen_checked', params));
 
   server.tool('pcb_get_silkscreens', '查询丝印文字，可顺带检测压焊盘/出板框/互相重叠', {
     padClearance,

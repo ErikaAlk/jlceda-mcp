@@ -503,7 +503,10 @@ export async function autoSilkscreen(params?: {
 }): Promise<any> {
   const maxMoves = Math.max(1, Math.floor(toFinite(params?.maxMoves, 80)));
   const step = Math.max(2, toFinite(params?.step, 12));
-  const maxRadius = Math.max(step, toFinite(params?.maxRadius, 96));
+  const maxRadius = params?.maxRadius ?? 96;
+  if (!Number.isFinite(maxRadius) || maxRadius < 0 || maxRadius / step > 64) {
+    throw new Error('位号搜索半径须为非负数且不超过 64 个网格间距');
+  }
   const allowed = params?.allowedRotations;
   if (allowed !== undefined && (!Array.isArray(allowed) || !allowed.length ||
       allowed.some(angle => ![0, 90, 180, 270].includes(angle)))) {
@@ -548,10 +551,15 @@ export async function autoSilkscreen(params?: {
   let planned = 0;
   let skipped = 0;
 
-  const directions = [
-    [1, 0], [-1, 0], [0, 1], [0, -1],
-    [1, 1], [-1, 1], [1, -1], [-1, -1],
-  ];
+  const extent = Math.floor(maxRadius / step);
+  const offsets = [];
+  for (let i = -extent; i <= extent; i++) {
+    for (let j = -extent; j <= extent; j++) {
+      const distance = Math.hypot(i * step, j * step);
+      if (distance <= maxRadius) offsets.push({ dx: i * step, dy: j * step, distance });
+    }
+  }
+  offsets.sort((a, b) => a.distance - b.distance || b.dx - a.dx || b.dy - a.dy);
 
   for (const item of sorted) {
     if (planned >= maxMoves) break;
@@ -575,20 +583,16 @@ export async function autoSilkscreen(params?: {
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
     const angles = Array.from(new Set(allowed ?? [orot, ...angleCandidates]));
 
-    for (let radius = 0; radius <= maxRadius; radius += step) {
-      // 后续半径的最短位移也无法优于已找到的位置，保留坐标取整余量。
-      if (best.score === 0 && radius > best.distance + 0.001) break;
-      for (const [dx, dy] of radius === 0 ? [[0, 0]] : directions) {
-        const x = round3(ox + dx * radius);
-        const y = round3(oy + dy * radius);
-        const distance = Math.hypot(x - ox, y - oy);
-        if (best.score === 0 && distance >= best.distance) continue;
-        for (const rotation of angles) {
-          const candidateScore = score(primitiveId, candidateBox(item, x, y, rotation));
-          if (candidateScore === 0) {
-            best = { x, y, rotation, score: candidateScore, distance };
-            break;
-          }
+    for (const offset of offsets) {
+      if (best.score === 0 && offset.distance > best.distance + 0.001) break;
+      const x = offset.dx ? round3(ox + offset.dx) : ox;
+      const y = offset.dy ? round3(oy + offset.dy) : oy;
+      const distance = Math.hypot(x - ox, y - oy);
+      if (distance > maxRadius + 1e-9 || (best.score === 0 && distance >= best.distance)) continue;
+      for (const rotation of angles) {
+        if (score(primitiveId, candidateBox(item, x, y, rotation)) === 0) {
+          best = { x, y, rotation, score: 0, distance };
+          break;
         }
       }
     }
