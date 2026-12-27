@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, lcscCode, readInventory, stockByCode } from '../inventory.js';
+import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
+import { suggestStock } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -66,10 +67,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
-      const [{ parts, meta }, stock] = await Promise.all([readDesign(bridge, args.netlist), readInventory()]);
+      const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
       const groups = new Map<string, { available: number; designators: string[] }>();
-      const unchecked: { designator: string; part: string; name: string; footprint: string }[] = [];
+      const unchecked = [];
       let excluded = 0;
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
@@ -77,7 +78,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const available = lookup(p.Supplier, part);
         if (available === undefined) {
           unchecked.push({ designator, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name,
-            footprint: p.FootprintName });
+            footprint: p.FootprintName, value: p.Value, comment: p.Name, mpn: p['Manufacturer Part'] });
           continue;
         }
         if (!groups.has(part)) groups.set(part, { available, designators: [] });
@@ -87,9 +88,12 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const required = args.boards * designators.length;
         return { part, designators, required, available, shortage: Math.max(0, required - available) };
       }).sort((a, b) => b.shortage - a.shortage);
+      const suggestions = corePath ? suggestStock(corePath, stock,
+        new Map(checked.map(row => [row.part, row.required])), unchecked, args.boards) : undefined;
       const rows = [
         ...checked.filter(row => row.shortage > 0),
-        ...unchecked.map(({ designator, ...info }) => ({ ...info, designators: [designator],
+        ...unchecked.map(({ designator, ...info }, index) => ({ ...info, designators: [designator],
+          suggestions: suggestions?.get(index),
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
       ];
