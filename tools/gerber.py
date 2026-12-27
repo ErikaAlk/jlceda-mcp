@@ -1,6 +1,7 @@
 from dataclasses import replace
 from io import BytesIO
 from itertools import groupby
+from math import hypot
 from pathlib import PurePosixPath
 from zipfile import ZipFile
 import json
@@ -9,7 +10,7 @@ import warnings
 
 from gerbonara import GerberFile
 from gerbonara.graphic_objects import Flash
-from gerbonara.graphic_primitives import Circle
+from gerbonara.graphic_primitives import Arc, Circle
 from gerbonara.utils import MM
 import shapely as geo
 
@@ -19,6 +20,13 @@ ERROR_MM = 0.0005
 
 
 def primitive_area(shape, suffix):
+    if isinstance(shape, Arc) and shape.is_circle:
+        radius = hypot(shape.x1 - shape.cx, shape.y1 - shape.cy)
+        outer = primitive_area(Circle(shape.cx, shape.cy, radius + shape.width / 2), suffix)
+        inner = radius - shape.width / 2
+        if inner <= 0:
+            return outer
+        return outer.difference(primitive_area(Circle(shape.cx, shape.cy, inner), suffix))
     outline = shape.to_arc_poly().approximate_arcs(max_error=ERROR_MM).outline
     polygon = geo.Polygon(outline)
     if not polygon.is_valid or polygon.is_empty:
