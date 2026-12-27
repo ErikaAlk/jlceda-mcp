@@ -141,6 +141,7 @@ const HANDLERS: Record<string, Handler> = {
   // 丝印
   get_silkscreens: (p) => getSilkscreens(p),
   review_silkscreen: p => reviewSilkscreen(p),
+  review_silkscreen_content: p => reviewSilkscreen(p),
   review_pin_labels: p => reviewPinLabels(p as any),
   move_silkscreen: (p) => moveSilkscreen(p as any),
   auto_silkscreen: (p) => autoSilkscreen(p),
