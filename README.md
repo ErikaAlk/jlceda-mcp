@@ -148,7 +148,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 未填立创料号的线束可用 `uncodedMpn` 指定库存完整型号，省略 `part`。仅匹配料号栏为空的批次。型号匹配的分配量单列在 `extraReviewQuantity`，即使数量足够也会标记 `needsReview`。核对品牌、插头规格、间距、线径、线序及配合图后再取料。
 
-缺少封装的配件也计入待核实数量。根据各项的 `review` 逐一复查，`extraRequired` 减去 `extraUncovered` 和 `extraReviewQuantity` 得到按料号和已有封装记录分配的数量。
+缺少封装的配件也计入待核实数量。按每个取料批次的 `needsReview` 统计各项的 `reviewQuantity`，根据 `review` 逐一复查。`extraRequired` 减去 `extraUncovered` 和 `extraReviewQuantity` 得到按料号和已有封装记录分配的数量。
 
 排除不装件后，所有待装配元件都需要非空、唯一的位号。位号按大小写无关的方式比较，重复时工具会指出需要核对的位号。
 

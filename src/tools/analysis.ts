@@ -174,7 +174,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         if (!conflicts.length) for (const batch of batches) {
           const quantity = Math.min(batch.free, uncovered);
           const { location, mpn, footprint, brand, alias } = batch.item;
-          picks.push({ location, mpn, footprint, brand, alias, quantity });
+          picks.push({ location, mpn, footprint, brand, alias, quantity, needsReview: !part || !footprint.trim() });
           batch.free -= quantity;
           uncovered -= quantity;
           if (!uncovered) break;
@@ -182,7 +182,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const review = [...conflicts];
         if (!part) review.push('仅按型号匹配，请核对实物、线序和配合关系');
         if (picks.some(pick => !pick.footprint.trim())) review.push('库存未填写封装，请核对实物和安装尺寸');
-        return { ...request, part, fixed, quantity: required, picks, uncovered, conflicts, review, needsReview: !!review.length };
+        const reviewQuantity = picks.reduce((sum, pick) => sum + (pick.needsReview ? pick.quantity : 0), 0);
+        return { ...request, part, fixed, quantity: required, picks, uncovered, conflicts, review, reviewQuantity, needsReview: !!review.length };
       });
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, specs, missing }]) => {
@@ -212,7 +213,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       if (uncoveredQuantity < 0) throw new Error('库存分配超过整单需求，请检查备料结果');
       const summary = { ...meta, revision, boards: args.boards, excluded,
         extraRequired: extras?.reduce((sum, row) => sum + row.quantity, 0),
-        extraReviewQuantity: extras?.reduce((sum, row) => sum + (row.needsReview ? row.quantity - row.uncovered : 0), 0),
+        extraReviewQuantity: extras?.reduce((sum, row) => sum + row.reviewQuantity, 0),
         extraUncovered: extras?.reduce((sum, row) => sum + row.uncovered, 0),
         stockConflicts: conflicts && Object.fromEntries(conflicts),
         required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
