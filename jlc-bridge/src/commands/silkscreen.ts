@@ -237,7 +237,7 @@ type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?:
 async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsById: Map<string, SilkRow> }> {
   const rows = await collectSilkscreenRows();
   const selectedSet = await getSelectedPrimitiveIdSet();
-  const limit = Math.max(1, Math.floor(toFinite(params?.limit, 20000)));
+  const limit = Math.max(1, Math.floor(toFinite(params?.limit, rows.length)));
 
   const silkscreens: any[] = [];
   const rowsById = new Map<string, SilkRow>();
@@ -245,14 +245,13 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
     const item = await buildSilkscreenItem(row, selectedSet);
     silkscreens.push(item);
     rowsById.set(item.primitiveId, row);
-    if (silkscreens.length >= limit) break;
   }
 
   if (!params?.includeConflicts && !params?.onlyConflicted) {
     const result = {
       totalSilkscreens: silkscreens.length,
-      returnedSilkscreens: silkscreens.length,
-      silkscreens,
+      returnedSilkscreens: Math.min(limit, silkscreens.length),
+      silkscreens: silkscreens.slice(0, limit),
     };
     return { result, rowsById };
   }
@@ -263,7 +262,7 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
   for (const item of silkscreens) {
     const conflicts = conflictResult.perSilk.get(item.primitiveId) || [];
     const next = { ...item, hasConflict: conflicts.length > 0, conflicts, conflictCount: conflicts.length };
-    if (!onlyConflicted || next.hasConflict) output.push(next);
+    if (output.length < limit && (!onlyConflicted || next.hasConflict)) output.push(next);
   }
 
   const result = {
@@ -407,7 +406,6 @@ export async function autoSilkscreen(params?: {
 
   const { result: silkResult, rowsById } = await readSilkscreens({
     includeConflicts: true,
-    onlyConflicted: Boolean(params?.onlyConflicted),
   });
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
   if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [] };
@@ -433,7 +431,7 @@ export async function autoSilkscreen(params?: {
     return total;
   };
 
-  const sorted = [...items].sort(
+  const sorted = items.filter(item => !params?.onlyConflicted || item.hasConflict).sort(
     (a, b) => Number(b?.conflictCount || 0) - Number(a?.conflictCount || 0),
   );
   const details: any[] = [];

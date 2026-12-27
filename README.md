@@ -148,6 +148,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
+冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。
