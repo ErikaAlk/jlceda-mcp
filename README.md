@@ -144,6 +144,22 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+### 丝印检查与避让
+
+`pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
+
+冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
+
+手动移动仅接受未锁定的可见丝印。工具会在写入前检查目标外框与焊盘的距离，写入后再读取实际外框复核。
+
+自动避让仅写入通过全部外框检查的位置。无法消除冲突时保留原位置。移动后按实际外框重新检查，`remainingConflicts` 统计仍有冲突的文字数量，`unresolved` 列出这些文字和受影响的图元。
+
+自动避让只移动元件位号。接口名、电压、极性和其他独立文字保留原位，需要时核实对应引脚后按 ID 手动调整。两个移动工具均支持指定 `documentUuid`，扩展模式需更新扩展包。
+
+三个丝印工具共用 `padClearance`（mil），请按工程和板厂要求设置。默认 0.5 mil 仅为几何筛查值。外框接触或重叠会报告 `overlap_pad`，间距不足会报告 `pad_clearance`，均返回实际外框距离和要求值。
+
+写入前重新核对目标丝印的图层、内容、位置和外框，发现变化时停止。移动结果使用画布实际读回的位置和角度。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。

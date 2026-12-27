@@ -12,10 +12,6 @@ const SILKSCREEN_LAYERS = new Set<number>([3, 4]);
  * - 文本 IPCB_PrimitiveString：直接放在板上的文字。pcb_PrimitiveString.getAll() 只给这种（pcb.js 里按 !getParent() 过滤了）。
  * - 属性 IPCB_PrimitiveAttribute：挂在元件上的文字，位号、值都是这种，由 pcb_PrimitiveAttribute.getAll() 给出。
  */
-type SilkPrimitive =
-  | { kind: 'string'; row: IPCB_PrimitiveString }
-  | { kind: 'attribute'; row: IPCB_PrimitiveAttribute };
-
 /** 丝印图元，属性多带所属元件的位号 */
 type SilkRow =
   | { kind: 'string'; row: IPCB_PrimitiveString }
@@ -133,7 +129,11 @@ async function buildSilkscreenItem(silk: SilkRow, selectedSet: Set<string>): Pro
   };
 }
 
-type Obstacle = { primitiveId: string; net: string; box: Box };
+type Obstacle = { primitiveId: string; net: string; box: Box; layer?: number };
+
+function padOnSide(pad: Obstacle, layer: number) {
+  return pad.layer === 1 ? layer === 3 : pad.layer === 2 ? layer === 4 : true;
+}
 
 async function toObstacle(kind: string, row: IPCB_PrimitivePad | IPCB_PrimitiveVia): Promise<Obstacle> {
   const primitiveId = row.getState_PrimitiveId();
@@ -148,13 +148,29 @@ async function collectAllObstacles(): Promise<{ pads: Obstacle[]; vias: Obstacle
   const padRows: IPCB_PrimitivePad[] = await api.pcb_PrimitivePad.getAll();
   const viaRows: IPCB_PrimitiveVia[] = await api.pcb_PrimitiveVia.getAll();
   const pads: Obstacle[] = [];
-  for (const row of padRows) pads.push(await toObstacle('焊盘', row));
+  for (const row of padRows) pads.push({ ...await toObstacle('焊盘', row), layer: row.getState_Layer() });
   const vias: Obstacle[] = [];
   for (const row of viaRows) vias.push(await toObstacle('过孔', row));
   return { pads, vias };
 }
 
-async function detectConflicts(silkscreens: any[]): Promise<{
+function clearance(value = 0.5) {
+  if (!Number.isFinite(value) || value < 0) throw new Error('焊盘间距必须是非负的有限数字');
+  return value;
+}
+
+function padDistance(a: Box, b: Box) {
+  return Math.hypot(Math.max(0, a.minX - b.maxX, b.minX - a.maxX),
+    Math.max(0, a.minY - b.maxY, b.minY - a.maxY));
+}
+
+function padConflict(box: Box, layer: number, pad: Obstacle, minimum: number) {
+  if (!padOnSide(pad, layer)) return false;
+  const distance = padDistance(box, pad.box);
+  return distance === 0 || distance < minimum;
+}
+
+async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
   perSilk: Map<string, any[]>;
   stats: { totalConflicts: number; byType: Record<string, number> };
   boardBox?: Box;
@@ -183,12 +199,14 @@ async function detectConflicts(silkscreens: any[]): Promise<{
       push(silkId, { type: 'out_of_board', targetId: 'BOARD', description: '丝印超出板框' });
     }
     for (const pad of pads) {
-      if (boxIntersects(silkBox, pad.box, 0.5)) {
+      if (padConflict(silkBox, silk.layer, pad, minimum)) {
+        const distance = padDistance(silkBox, pad.box);
         push(silkId, {
-          type: 'overlap_pad',
+          type: distance === 0 ? 'overlap_pad' : 'pad_clearance',
+          distance, minimum,
           targetId: pad.primitiveId,
           net: pad.net || '',
-          description: '丝印压在焊盘上',
+          description: distance === 0 ? '丝印外框与焊盘外框接触或重叠' : '丝印与焊盘间距不足',
         });
       }
     }
@@ -210,7 +228,7 @@ async function detectConflicts(silkscreens: any[]): Promise<{
     for (let j = i + 1; j < silkscreens.length; j += 1) {
       const b = silkscreens[j];
       if (!b?.bbox || !b?.primitiveId) continue;
-      if (!boxIntersects(a.bbox, b.bbox, 0.5)) continue;
+      if (a.layer !== b.layer || !boxIntersects(a.bbox, b.bbox, 0.5)) continue;
       push(a.primitiveId, {
         type: 'overlap_silkscreen',
         targetId: b.primitiveId,
@@ -227,13 +245,13 @@ async function detectConflicts(silkscreens: any[]): Promise<{
   return { perSilk, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
 }
 
-type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number };
+type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number; padClearance?: number };
 
 /** 查丝印，连同每条丝印的图元对象一起给出（自动避让要拿它写回画布） */
 async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsById: Map<string, SilkRow> }> {
   const rows = await collectSilkscreenRows();
   const selectedSet = await getSelectedPrimitiveIdSet();
-  const limit = Math.max(1, Math.floor(toFinite(params?.limit, 20000)));
+  const limit = Math.max(1, Math.floor(toFinite(params?.limit, rows.length)));
 
   const silkscreens: any[] = [];
   const rowsById = new Map<string, SilkRow>();
@@ -241,31 +259,31 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
     const item = await buildSilkscreenItem(row, selectedSet);
     silkscreens.push(item);
     rowsById.set(item.primitiveId, row);
-    if (silkscreens.length >= limit) break;
   }
 
   if (!params?.includeConflicts && !params?.onlyConflicted) {
     const result = {
       totalSilkscreens: silkscreens.length,
-      returnedSilkscreens: silkscreens.length,
-      silkscreens,
+      returnedSilkscreens: Math.min(limit, silkscreens.length),
+      silkscreens: silkscreens.slice(0, limit),
     };
     return { result, rowsById };
   }
 
-  const conflictResult = await detectConflicts(silkscreens);
+  const padClearance = clearance(params?.padClearance);
+  const conflictResult = await detectConflicts(silkscreens, padClearance);
   const onlyConflicted = Boolean(params?.onlyConflicted);
   const output = [];
   for (const item of silkscreens) {
     const conflicts = conflictResult.perSilk.get(item.primitiveId) || [];
     const next = { ...item, hasConflict: conflicts.length > 0, conflicts, conflictCount: conflicts.length };
-    if (!onlyConflicted || next.hasConflict) output.push(next);
+    if (output.length < limit && (!onlyConflicted || next.hasConflict)) output.push(next);
   }
 
   const result = {
     totalSilkscreens: silkscreens.length,
     returnedSilkscreens: output.length,
-    conflictSummary: conflictResult.stats,
+    conflictSummary: conflictResult.stats, padClearance,
     boardBox: conflictResult.boardBox || null,
     silkscreens: output,
   };
@@ -284,36 +302,47 @@ export async function getSilkscreens(params?: SilkQuery): Promise<any> {
  * done() 发的是对象的全部字段，所以写之前先 reset() 读回画布现状，免得拿查询时的旧值
  * 盖掉用户这段时间里改过的内容（比如位号）；图元已经被删掉时 reset() 直接抛错。
  */
-async function writeMove(row: IPCB_PrimitiveString | IPCB_PrimitiveAttribute, move: SilkMove): Promise<void> {
+type Guard = () => Promise<unknown>;
+async function writeMove(silk: SilkRow, item: Awaited<ReturnType<typeof buildSilkscreenItem>>, move: SilkMove, guard?: Guard) {
+  const { row } = silk;
+  if (guard) await guard();
   // getAll 给的对象本来就是异步模式；同步模式下 setState_* 会自己调 done()，同样不 await
   row.toAsync();
   await row.reset();
+  if (row.getState_PrimitiveLock()) throw new Error('丝印已锁定');
+  const current = await buildSilkscreenItem(silk, new Set());
+  if (current.layer !== item.layer || current.text !== item.text || current.mirror !== item.mirror ||
+      current.x !== item.x || current.y !== item.y || current.rotation !== item.rotation ||
+      (silk.kind === 'attribute' && !attributeShowsText(silk.row)) ||
+      (['minX', 'minY', 'maxX', 'maxY'] as const).some(k => Math.abs(current.bbox[k] - item.bbox[k]) > 0.001)) {
+    throw new Error(`丝印 ${item.primitiveId} 已变化，请重新查询后移动`);
+  }
   row.setState_X(move.x);
   row.setState_Y(move.y);
   if (move.rotation !== undefined) row.setState_Rotation(move.rotation);
+  if (guard) await guard();
   await row.done();
+  if (guard) await guard();
+  await row.reset();
+  const actual = await buildSilkscreenItem(silk, new Set());
+  const angle = Math.abs(actual.rotation - (move.rotation ?? item.rotation)) % 360;
+  if (actual.layer !== item.layer || actual.text !== item.text || actual.mirror !== item.mirror ||
+      !(Math.min(angle, 360 - angle) < 0.001 && Math.abs(actual.x - move.x) < 0.001 && Math.abs(actual.y - move.y) < 0.001)) {
+    throw new Error(`丝印 ${item.primitiveId} 的移动结果不符，请核对画布`);
+  }
+  if (guard) await guard();
+  return actual;
 }
 
-/**
- * 按图元 ID 找丝印图元，文本和元件属性都找。
- * 不用 pcb_PrimitiveAttribute.get()：api.js 里它按单个 ID 查不到时返回空数组（类型声明写的是 undefined）。
- */
-async function findSilkPrimitive(primitiveId: string): Promise<SilkPrimitive> {
-  const api = edaApi();
-  if (!api?.pcb_PrimitiveString?.getAll || !api?.pcb_PrimitiveAttribute?.getAll) {
-    throw new Error('这版 嘉立创EDA 不支持文本或元件属性查询，找不到要挪的丝印');
-  }
-  const attributes: IPCB_PrimitiveAttribute[] = await api.pcb_PrimitiveAttribute.getAll();
-  const attribute = attributes.find((row) => row.getState_PrimitiveId() === primitiveId);
-  if (attribute) return { kind: 'attribute', row: attribute };
-  const strings: IPCB_PrimitiveString[] = await api.pcb_PrimitiveString.getAll();
-  const text = strings.find((row) => row.getState_PrimitiveId() === primitiveId);
-  if (text) return { kind: 'string', row: text };
-  throw new Error(`找不到图元 ${primitiveId}：它既不是文本，也不是元件属性`);
+function checkPads(box: Box, layer: number, pads: Obstacle[], minimum: number) {
+  const pad = pads.find(pad => padConflict(box, layer, pad, minimum));
+  if (pad) throw new Error(`丝印与焊盘 ${pad.primitiveId} 的间距不足`);
 }
 
 /** 挪一条丝印。primitiveId 可以是文本，也可以是元件属性（位号等） */
 export async function moveSilkscreen(params: {
+  padClearance?: number;
+  guard?: Guard;
   primitiveId: string;
   x: number;
   y: number;
@@ -331,9 +360,16 @@ export async function moveSilkscreen(params: {
   const move: SilkMove = { x: Number(params.x), y: Number(params.y) };
   if (params.rotation !== undefined) move.rotation = Number(params.rotation);
 
-  const { kind, row } = await findSilkPrimitive(primitiveId);
-  await writeMove(row, move);
-  return { primitiveId, kind, ...move };
+  const silk = (await collectSilkscreenRows()).find(s => s.row.getState_PrimitiveId() === primitiveId);
+  if (!silk) throw new Error(`找不到可见丝印 ${primitiveId}`);
+  const item = await buildSilkscreenItem(silk, new Set());
+  if (item.locked) throw new Error('丝印已锁定');
+  const { pads } = await collectAllObstacles();
+  const minimum = clearance(params.padClearance);
+  checkPads(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation), item.layer, pads, minimum);
+  const actual = await writeMove(silk, item, move, params.guard);
+  checkPads(actual.bbox, actual.layer, pads, minimum);
+  return { primitiveId, kind: silk.kind, x: actual.x, y: actual.y, rotation: actual.rotation, bbox: actual.bbox };
 }
 
 /** 自动避让结果里认图元用的字段，属性多给所属元件的位号 */
@@ -379,14 +415,11 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
 }
 
-/**
- * 自动挪丝印避让。
- *
- * 注意：旧版这里调了一个从来没定义过的 round3()，所以这个命令一被调用就是
- * ReferenceError —— 也就是说 pcb_auto_silkscreen 这个工具从来没成功跑过。
- * round3 现在在 util.ts 里。
- */
+/** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
+  padClearance?: number;
+  guard?: Guard;
+  designatorsOnly?: boolean;
   maxMoves?: number;
   step?: number;
   maxRadius?: number;
@@ -401,34 +434,35 @@ export async function autoSilkscreen(params?: {
       ? params!.tryAngles!.map((a) => toFinite(a, 0))
       : [0, 90, 180, -90];
 
+  const padClearance = clearance(params?.padClearance);
   const { result: silkResult, rowsById } = await readSilkscreens({
-    includeConflicts: true,
-    onlyConflicted: Boolean(params?.onlyConflicted),
+    includeConflicts: true, padClearance,
   });
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
-  if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [] };
+  if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [], remainingConflicts: 0, unresolved: [] };
 
   const { pads, vias } = await collectAllObstacles();
   const boardBox = (await getBoardBoundingBox()) || undefined;
 
   const fixedBoxes = new Map<string, Box>();
+  const layers = new Map(items.map(item => [item.primitiveId, item.layer]));
   for (const item of items) {
     if (item?.primitiveId && item?.bbox) fixedBoxes.set(String(item.primitiveId), item.bbox as Box);
   }
 
   const score = (selfId: string, candidate: Box): number => {
     let total = 0;
-    for (const pad of pads) if (boxIntersects(candidate, pad.box, 0.5)) total += 20;
+    for (const pad of pads) if (padConflict(candidate, layers.get(selfId), pad, padClearance)) total += 20;
     for (const via of vias) if (boxIntersects(candidate, via.box, 0.5)) total += 18;
     for (const [otherId, otherBox] of fixedBoxes.entries()) {
-      if (otherId === selfId) continue;
+      if (otherId === selfId || layers.get(otherId) !== layers.get(selfId)) continue;
       if (boxIntersects(candidate, otherBox, 0.5)) total += 12;
     }
     if (boardBox && !boxInside(candidate, boardBox, 0)) total += 50;
     return total;
   };
 
-  const sorted = [...items].sort(
+  const sorted = items.filter(item => !params?.onlyConflicted || item.hasConflict).sort(
     (a, b) => Number(b?.conflictCount || 0) - Number(a?.conflictCount || 0),
   );
   const details: any[] = [];
@@ -444,7 +478,8 @@ export async function autoSilkscreen(params?: {
   for (const item of sorted) {
     if (moved >= maxMoves) break;
     const primitiveId = String(item?.primitiveId || '');
-    if (!primitiveId || item?.locked) {
+    if (!primitiveId || item?.locked || (params?.designatorsOnly &&
+      (item.kind !== 'attribute' || item.key !== 'Designator' || item.text !== item.designator))) {
       skipped += 1;
       continue;
     }
@@ -453,6 +488,11 @@ export async function autoSilkscreen(params?: {
     const oy: number = item.y;
     const orot: number = item.rotation;
     const originalScore = score(primitiveId, item.bbox);
+    if (!originalScore) {
+      skipped++;
+      details.push({ ...describeItem(item), from: { x: ox, y: oy, rotation: orot, score: 0 }, skipped: true });
+      continue;
+    }
 
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
     const angles = Array.from(new Set([orot, ...angleCandidates]));
@@ -472,16 +512,18 @@ export async function autoSilkscreen(params?: {
       }
     }
 
-    if (best.score < originalScore) {
+    if (best.score === 0) {
       const silk = rowsById.get(primitiveId);
       if (!silk) throw new Error(`丝印 ${primitiveId} 在查询结果里却没有对应的图元对象`);
-      await writeMove(silk.row, { x: best.x, y: best.y, rotation: best.rotation });
+      const read = await writeMove(silk, item, { x: best.x, y: best.y, rotation: best.rotation }, params?.guard);
       moved += 1;
-      fixedBoxes.set(primitiveId, candidateBox(item, best.x, best.y, best.rotation));
+      const actual = read.bbox;
+      if (score(primitiveId, actual) !== 0) throw new Error(`丝印 ${primitiveId} 实际外框仍有冲突，已停止自动避让`);
+      fixedBoxes.set(primitiveId, actual);
       details.push({
         ...describeItem(item),
         from: { x: ox, y: oy, rotation: orot, score: originalScore },
-        to: { x: best.x, y: best.y, rotation: best.rotation, score: best.score },
+        to: { x: read.x, y: read.y, rotation: read.rotation, score: best.score },
       });
     } else {
       skipped += 1;
@@ -493,5 +535,11 @@ export async function autoSilkscreen(params?: {
     }
   }
 
-  return { total: sorted.length, moved, improved: moved, skipped, details };
+  const final = moved ? await getSilkscreens({ onlyConflicted: true, padClearance }) : silkResult;
+  if (params?.guard) await params.guard();
+  const unresolved = final.silkscreens.filter((item: any) => item.hasConflict).map((item: any) => ({
+    ...describeItem(item), layer: item.layer, locked: item.locked, conflicts: item.conflicts,
+  }));
+  return { total: sorted.length, moved, improved: moved, skipped, details,
+    remainingConflicts: unresolved.length, unresolved };
 }
