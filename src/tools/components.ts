@@ -24,7 +24,7 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   }
   componentTool('pcb_move_component', '移动元件到指定坐标 (mil)', 'move_component');
   componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');
-  componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component');
+  componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_checked');
 
   server.tool('pcb_batch_move', '批量移动多个元件', {
     moves: z.array(z.object({
