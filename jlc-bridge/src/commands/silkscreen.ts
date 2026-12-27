@@ -548,7 +548,7 @@ export async function autoSilkscreen(params?: {
   );
   const details: any[] = [];
   let moved = 0;
-  let planned = 0;
+  const moves: { silk: SilkRow; item: any; move: SilkMove; detail: number }[] = [];
   let skipped = 0;
 
   const extent = Math.floor(maxRadius / step);
@@ -562,7 +562,7 @@ export async function autoSilkscreen(params?: {
   offsets.sort((a, b) => a.distance - b.distance || b.dx - a.dx || b.dy - a.dy);
 
   for (const item of sorted) {
-    if (planned >= maxMoves) break;
+    if (moves.length >= maxMoves) break;
     const primitiveId = String(item?.primitiveId || '');
     if (!primitiveId || item?.locked || (params?.designatorsOnly &&
       (item.kind !== 'attribute' || item.key !== 'Designator' || item.text !== item.designator))) {
@@ -598,28 +598,16 @@ export async function autoSilkscreen(params?: {
     }
 
     if (best.score === 0) {
-      planned += 1;
-      if (params?.preview) {
-        const bbox = candidateBox(item, best.x, best.y, best.rotation);
-        fixedBoxes.set(primitiveId, bbox);
-        details.push({
-          ...describeItem(item), layer: item.layer,
-          from: { x: ox, y: oy, rotation: orot, bbox: item.bbox },
-          to: { x: best.x, y: best.y, rotation: best.rotation, bbox },
-        });
-        continue;
-      }
       const silk = rowsById.get(primitiveId);
       if (!silk) throw new Error(`丝印 ${primitiveId} 在查询结果里却没有对应的图元对象`);
-      const read = await writeMove(silk, item, { x: best.x, y: best.y, rotation: best.rotation }, params?.guard);
-      moved += 1;
-      const actual = read.bbox;
-      if (score(primitiveId, actual) !== 0) throw new Error(`丝印 ${primitiveId} 实际外框仍有冲突，已停止自动避让`);
-      fixedBoxes.set(primitiveId, actual);
+      const move = { x: best.x, y: best.y, rotation: best.rotation };
+      const bbox = candidateBox(item, best.x, best.y, best.rotation);
+      fixedBoxes.set(primitiveId, bbox);
+      moves.push({ silk, item, move, detail: details.length });
       details.push({
-        ...describeItem(item),
-        from: { x: ox, y: oy, rotation: orot, score: originalScore },
-        to: { x: read.x, y: read.y, rotation: read.rotation, score: best.score },
+        ...describeItem(item), layer: item.layer,
+        from: { x: ox, y: oy, rotation: orot, score: originalScore, bbox: item.bbox },
+        to: { ...move, score: 0, bbox },
       });
     } else {
       skipped += 1;
@@ -631,12 +619,23 @@ export async function autoSilkscreen(params?: {
     }
   }
 
+  if (!params?.preview) {
+    for (const { silk, item, move, detail } of moves) {
+      const read = await writeMove(silk, item, move, params?.guard);
+      moved += 1;
+      if (score(item.primitiveId, read.bbox) !== 0) {
+        throw new Error(`丝印 ${item.primitiveId} 实际外框与避让方案冲突，已停止自动避让`);
+      }
+      fixedBoxes.set(item.primitiveId, read.bbox);
+      details[detail].to = { x: read.x, y: read.y, rotation: read.rotation, score: 0, bbox: read.bbox };
+    }
+  }
   const final = moved ? await getSilkscreens({ onlyConflicted: true, padClearance }) : silkResult;
   if (params?.guard) await params.guard();
   const unresolved = final.silkscreens.filter((item: any) => item.hasConflict).map((item: any) => ({
     ...describeItem(item), layer: item.layer, locked: item.locked, conflicts: item.conflicts,
   }));
-  if (params?.preview) return { total: sorted.length, planned, moved, skipped, details, currentConflicts: unresolved };
+  if (params?.preview) return { total: sorted.length, planned: moves.length, moved, skipped, details, currentConflicts: unresolved };
   return { total: sorted.length, moved, improved: moved, skipped, details,
     remainingConflicts: unresolved.length, unresolved };
 }
