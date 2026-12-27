@@ -14,7 +14,7 @@ const rotation = z.number().finite().default(0);
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_search',
     '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
-    { keyword: name.optional(), minQuantity: z.number().int().nonnegative().default(1),
+    { keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
       minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
       minPower: number.nonnegative().optional().describe('最低额定功率，W'),
       minCurrent: number.nonnegative().optional().describe('最低额定电流，A'),

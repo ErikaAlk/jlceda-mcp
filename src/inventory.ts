@@ -16,7 +16,7 @@ const textField = z.string().nullable().transform(value => value ?? '');
 const item = z.object({
   name: textField, alias: textField, value: textField, footprint: textField,
   brand: textField, mpn: textField, lcsc: textField, location: textField,
-  qty: z.number().int().nonnegative(), cls: textField, sub: textField,
+  qty: z.number().int().safe().nonnegative(), cls: textField, sub: textField,
   voltage: z.number().nullable(), power: z.number().nullable(), tolerance: z.number().nullable(),
   current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
@@ -29,7 +29,10 @@ export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {
     const code = lcscCode(row.lcsc);
-    if (code) quantities.set(code, (quantities.get(code) ?? 0) + row.qty);
+    if (!code) continue;
+    const total = (quantities.get(code) ?? 0) + row.qty;
+    if (!Number.isSafeInteger(total)) throw new Error('同一料号的库存数量合计超出安全整数范围');
+    quantities.set(code, total);
   }
   return (supplier: string, part: string) => {
     if (!/^(LCSC|立创商城)$/i.test(supplier.trim())) return undefined;
