@@ -425,11 +425,13 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     const groups = new Map<string, { net: string; layer: number; length: number;
       segments: number; widths: Set<number>; narrow: number }>();
     const nets = new Set(args.nets);
+    const matchedNets = new Set<string>();
     const details = [];
     let length = 0, segments = 0, narrow = 0;
     for (const t of tracks) {
       if (!t.net || (nets.size && !nets.has(t.net)) ||
           (args.layer !== undefined && args.layer !== t.layer)) continue;
+      matchedNets.add(t.net);
       const key = JSON.stringify([t.net, t.layer]);
       if (!groups.has(key)) groups.set(key, { net: t.net, layer: t.layer, length: 0,
         segments: 0, widths: new Set(), narrow: 0 });
@@ -455,6 +457,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     const rows = [...groups.values()].sort((a, b) => b.length - a.length)
       .map(g => ({ ...g, length: convert(g.length), widths: [...g.widths].sort((a, b) => a - b) }));
     const summary = { projectUuid, documentUuid, unit: args.unit, length: convert(length), segments, narrow,
+      netsWithoutSegments: [...nets].filter(net => !matchedNets.has(net)),
       minWidth: args.minWidth, note: '只统计带网络名的直线，圆弧和过孔未计入长度。' };
     return args.detail ? result(details, args, summary) : result(rows, args, summary);
   });
