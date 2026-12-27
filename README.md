@@ -158,6 +158,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 三个丝印工具共用 `padClearance`（mil），请按工程和板厂要求设置。默认 0.5 mil 仅为几何筛查值。外框接触或重叠会报告 `overlap_pad`，间距不足会报告 `pad_clearance`，均返回实际外框距离和要求值。
 
+写入前重新核对目标丝印的图层、内容、位置和外框，发现变化时停止。移动结果使用画布实际读回的位置和角度。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。
