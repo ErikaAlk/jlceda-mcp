@@ -30,7 +30,9 @@
 
 用 `inventory_search` 核对批次，按每板用量乘板数计算总需求。用 `inventory_devices` 筛选同料号合计数量充足的器件。例如查找至少 5 个 100 nF、耐压至少 16 V 的电容，可传入 `{"nominal":{"cls":"C","value":1e-7},"minVoltage":16,"minQuantity":5}`。标称值查询需要配置库存管家的 `corePath`。
 
-把返回的 `rows[].devices[].device` 交给 `device_get`，复核料号、封装、符号和电气条件。需要补查时用 `device_search`，将 `quantity` 设为总需求。库存排序只覆盖当前页。核实前将无料号匹配和替代料单列为候选。
+已知封装时用 `footprint` 精确匹配，再按类别或型号查找未填写封装的现货。检查 `review`、`models` 和 `footprints`。把返回的 `rows[].devices[].device` 交给 `device_get`，复核料号、封装、符号和电气条件。需要补查时用 `device_search`，将 `quantity` 设为总需求。库存排序只覆盖当前页。
+
+按连接器类别查询板端和线端物料时，检查 `uncodedPreview`，用 `inventory_search` 查全批次。缺少料号或器件绑定的现货单列待核实。相同针数仍需核对间距、触点类型、防反插结构和配合型号。
 
 ### 核对整单用料
 
