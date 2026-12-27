@@ -142,20 +142,18 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum):
         return dict(result, status='丝印为空' if ink.is_empty else '阻焊开窗为空', issues=[], issueCount=0)
     regions = geo.get_parts(mask)
     distances = geo.distance(regions, ink)
+    flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
     issues = []
-    for index in distances.argsort():
+    for index in flagged[distances[flagged].argsort(kind='stable')[:100]]:
         distance = float(distances[index])
-        if distance > minimum + 2 * ERROR_MM:
-            break
         opening = regions[index]
-        segment = geo.shortest_line(opening, ink)
         overlap = opening.intersection(ink)
-        point = overlap.representative_point() if not overlap.is_empty else geo.Point(segment.coords[0])
+        point = overlap.representative_point() if not overlap.is_empty else geo.Point(geo.shortest_line(opening, ink).coords[0])
         kind = '接触或重叠' if distance == 0 else '间距不足' if distance < minimum - 2 * ERROR_MM else '接近误差边界'
         issues.append(dict(kind=kind, distanceMm=distance, positionMm=[point.x, point.y],
                            openingBoundsMm=opening.bounds, overlapMm2=overlap.area))
     return dict(result, status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
-                issueCount=len(issues), issues=issues[:100])
+                issueCount=len(flagged), issues=issues)
 
 
 def main():
