@@ -172,6 +172,8 @@ function padConflict(box: Box, layer: number, pad: Obstacle, minimum: number) {
 }
 
 async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
+  pads: Obstacle[];
+  vias: Obstacle[];
   perSilk: Map<string, any[]>;
   stats: { totalConflicts: number; byType: Record<string, number> };
   boardBox?: Box;
@@ -243,13 +245,17 @@ async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
     }
   }
 
-  return { perSilk, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
+  return { perSilk, pads, vias, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
 }
 
 type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number; padClearance?: number };
 
 /** 查丝印，连同每条丝印的图元对象一起给出（自动避让要拿它写回画布） */
-async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsById: Map<string, SilkRow> }> {
+async function readSilkscreens(params?: SilkQuery): Promise<{
+  result: any;
+  rowsById: Map<string, SilkRow>;
+  obstacles?: Awaited<ReturnType<typeof detectConflicts>>;
+}> {
   const rows = await collectSilkscreenRows();
   const selectedSet = await getSelectedPrimitiveIdSet();
   const limit = Math.max(1, Math.floor(toFinite(params?.limit, rows.length)));
@@ -288,7 +294,7 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
     boardBox: conflictResult.boardBox || null,
     silkscreens: output,
   };
-  return { result, rowsById };
+  return { result, rowsById, obstacles: conflictResult };
 }
 
 export async function getSilkscreens(params?: SilkQuery): Promise<any> {
@@ -484,6 +490,8 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
 
 /** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
+  preview?: boolean;
+  allowedRotations?: number[];
   padClearance?: number;
   guard?: Guard;
   designatorsOnly?: boolean;
@@ -495,21 +503,27 @@ export async function autoSilkscreen(params?: {
 }): Promise<any> {
   const maxMoves = Math.max(1, Math.floor(toFinite(params?.maxMoves, 80)));
   const step = Math.max(2, toFinite(params?.step, 12));
-  const maxRadius = Math.max(step, toFinite(params?.maxRadius, 96));
+  const maxRadius = params?.maxRadius ?? 96;
+  if (!Number.isFinite(maxRadius) || maxRadius < 0 || maxRadius / step > 64) {
+    throw new Error('位号搜索半径须为非负数且不超过 64 个网格间距');
+  }
+  const allowed = params?.allowedRotations;
+  if (allowed !== undefined && (!Array.isArray(allowed) || !allowed.length ||
+      allowed.some(angle => ![0, 90, 180, 270].includes(angle)))) {
+    throw new Error('请从 0、90、180、270 度中选择允许的位号阅读角度');
+  }
   const angleCandidates =
     Array.isArray(params?.tryAngles) && params!.tryAngles!.length > 0
       ? params!.tryAngles!.map((a) => toFinite(a, 0))
       : [0, 90, 180, -90];
 
   const padClearance = clearance(params?.padClearance);
-  const { result: silkResult, rowsById } = await readSilkscreens({
+  const { result: silkResult, rowsById, obstacles } = await readSilkscreens({
     includeConflicts: true, padClearance,
   });
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
-  if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [], remainingConflicts: 0, unresolved: [] };
-
-  const { pads, vias } = await collectAllObstacles();
-  const boardBox = (await getBoardBoundingBox()) || undefined;
+  if (!obstacles) throw new Error('缺少丝印避让所需的障碍物信息');
+  const { pads, vias, boardBox } = obstacles;
 
   const fixedBoxes = new Map<string, Box>();
   const layers = new Map(items.map(item => [item.primitiveId, item.layer]));
@@ -534,16 +548,21 @@ export async function autoSilkscreen(params?: {
   );
   const details: any[] = [];
   let moved = 0;
+  const moves: { silk: SilkRow; item: any; move: SilkMove; detail: number }[] = [];
   let skipped = 0;
 
-  const directions = [
-    [1, 0], [-1, 0], [0, 1], [0, -1],
-    [1, 1], [-1, 1], [1, -1], [-1, -1],
-    [0, 0],
-  ];
+  const extent = Math.floor(maxRadius / step);
+  const offsets = [];
+  for (let i = -extent; i <= extent; i++) {
+    for (let j = -extent; j <= extent; j++) {
+      const distance = Math.hypot(i * step, j * step);
+      if (distance <= maxRadius) offsets.push({ dx: i * step, dy: j * step, distance });
+    }
+  }
+  offsets.sort((a, b) => a.distance - b.distance || b.dx - a.dx || b.dy - a.dy);
 
   for (const item of sorted) {
-    if (moved >= maxMoves) break;
+    if (moves.length >= maxMoves) break;
     const primitiveId = String(item?.primitiveId || '');
     if (!primitiveId || item?.locked || (params?.designatorsOnly &&
       (item.kind !== 'attribute' || item.key !== 'Designator' || item.text !== item.designator))) {
@@ -562,19 +581,18 @@ export async function autoSilkscreen(params?: {
     }
 
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
-    const angles = Array.from(new Set([orot, ...angleCandidates]));
+    const angles = Array.from(new Set(allowed ?? [orot, ...angleCandidates]));
 
-    search: for (let radius = 0; radius <= maxRadius; radius += step) {
-      for (const [dx, dy] of directions) {
-        const x = round3(ox + dx * radius);
-        const y = round3(oy + dy * radius);
-        for (const rotation of angles) {
-          const candidateScore = score(primitiveId, candidateBox(item, x, y, rotation));
-          const distance = Math.hypot(x - ox, y - oy);
-          if (candidateScore < best.score || (candidateScore === best.score && distance < best.distance)) {
-            best = { x, y, rotation, score: candidateScore, distance };
-          }
-          if (best.score === 0 && best.distance <= step) break search;
+    for (const offset of offsets) {
+      if (best.score === 0 && offset.distance > best.distance + 0.001) break;
+      const x = offset.dx ? round3(ox + offset.dx) : ox;
+      const y = offset.dy ? round3(oy + offset.dy) : oy;
+      const distance = Math.hypot(x - ox, y - oy);
+      if (distance > maxRadius + 1e-9 || (best.score === 0 && distance >= best.distance)) continue;
+      for (const rotation of angles) {
+        if (score(primitiveId, candidateBox(item, x, y, rotation)) === 0) {
+          best = { x, y, rotation, score: 0, distance };
+          break;
         }
       }
     }
@@ -582,15 +600,14 @@ export async function autoSilkscreen(params?: {
     if (best.score === 0) {
       const silk = rowsById.get(primitiveId);
       if (!silk) throw new Error(`丝印 ${primitiveId} 在查询结果里却没有对应的图元对象`);
-      const read = await writeMove(silk, item, { x: best.x, y: best.y, rotation: best.rotation }, params?.guard);
-      moved += 1;
-      const actual = read.bbox;
-      if (score(primitiveId, actual) !== 0) throw new Error(`丝印 ${primitiveId} 实际外框仍有冲突，已停止自动避让`);
-      fixedBoxes.set(primitiveId, actual);
+      const move = { x: best.x, y: best.y, rotation: best.rotation };
+      const bbox = candidateBox(item, best.x, best.y, best.rotation);
+      fixedBoxes.set(primitiveId, bbox);
+      moves.push({ silk, item, move, detail: details.length });
       details.push({
-        ...describeItem(item),
-        from: { x: ox, y: oy, rotation: orot, score: originalScore },
-        to: { x: read.x, y: read.y, rotation: read.rotation, score: best.score },
+        ...describeItem(item), layer: item.layer,
+        from: { x: ox, y: oy, rotation: orot, score: originalScore, bbox: item.bbox },
+        to: { ...move, score: 0, bbox },
       });
     } else {
       skipped += 1;
@@ -602,11 +619,23 @@ export async function autoSilkscreen(params?: {
     }
   }
 
+  if (!params?.preview) {
+    for (const { silk, item, move, detail } of moves) {
+      const read = await writeMove(silk, item, move, params?.guard);
+      moved += 1;
+      if (score(item.primitiveId, read.bbox) !== 0) {
+        throw new Error(`丝印 ${item.primitiveId} 实际外框与避让方案冲突，已停止自动避让`);
+      }
+      fixedBoxes.set(item.primitiveId, read.bbox);
+      details[detail].to = { x: read.x, y: read.y, rotation: read.rotation, score: 0, bbox: read.bbox };
+    }
+  }
   const final = moved ? await getSilkscreens({ onlyConflicted: true, padClearance }) : silkResult;
   if (params?.guard) await params.guard();
   const unresolved = final.silkscreens.filter((item: any) => item.hasConflict).map((item: any) => ({
     ...describeItem(item), layer: item.layer, locked: item.locked, conflicts: item.conflicts,
   }));
+  if (params?.preview) return { total: sorted.length, planned: moves.length, moved, skipped, details, currentConflicts: unresolved };
   return { total: sorted.length, moved, improved: moved, skipped, details,
     remainingConflicts: unresolved.length, unresolved };
 }
