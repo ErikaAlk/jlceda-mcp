@@ -101,6 +101,7 @@ function ownFields(silk: SilkRow): { label: string; fields: Record<string, unkno
       text: attributeText(row),
       key,
       value: row.getState_Value(),
+      valueVisible: row.getState_ValueVisible(),
       parentPrimitiveId: row.getState_ParentPrimitiveId(),
       designator,
       x,
@@ -292,6 +293,72 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
 
 export async function getSilkscreens(params?: SilkQuery): Promise<any> {
   return (await readSilkscreens(params)).result;
+}
+
+export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number }) {
+  if (!params.guard) throw new Error('请指定检查丝印的目标 PCB');
+  const { result, rowsById } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
+  await params.guard();
+  const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
+  const labels = new Map<string, { primitiveId: string; layer: number; kind: string; parentPrimitiveId?: string }[]>();
+  const normalize = (text: string) => text.normalize('NFKC').trim().toUpperCase();
+  const conflicts = [];
+  const parameters = [];
+  const typography = [];
+  const directions = new Map<string, Set<number>>();
+  for (const item of result.silkscreens) {
+    const angle = ((item.rotation % 360) + 360) % 360;
+    if (angle % 90) continue;
+    const axis = `${item.layer}:${angle % 180}`;
+    if (!directions.has(axis)) directions.set(axis, new Set());
+    directions.get(axis)!.add(angle);
+  }
+  for (const item of result.silkscreens) {
+    const { primitiveId, layer, kind, parentPrimitiveId, text, key, designator } = item;
+    const { row } = rowsById.get(primitiveId)!;
+    const lineWidth = row.getState_LineWidth();
+    const fontSize = row.getState_FontSize();
+    const reasons = [];
+    if (params.minLineWidth !== undefined && !(lineWidth >= params.minLineWidth)) reasons.push('笔画设置低于要求或无法读取');
+    if (params.minFontSize !== undefined && !(fontSize >= params.minFontSize)) reasons.push('字号低于要求或无法读取');
+    if (item.rotation % 90 !== 0) reasons.push('请核对倾斜文字的阅读方向');
+    const axis = `${layer}:${((item.rotation % 180) + 180) % 180}`;
+    if (directions.get(axis)?.size === 2) reasons.push('同面存在阅读方向相反的文字，请核对装配视角');
+    if (item.mirror !== (layer === 4)) reasons.push('请从装配面核对镜像设置');
+    if (reasons.length) typography.push({ primitiveId, layer, text, fontSize, lineWidth,
+      rotation: item.rotation, mirror: item.mirror, reasons });
+    if (item.hasConflict) conflicts.push({ primitiveId, layer, text, locked: item.locked, conflicts: item.conflicts });
+    if (kind === 'attribute' && !item.valueVisible) continue;
+    if (kind === 'attribute' && key !== 'Designator') {
+      if (['Name', 'Value', 'Device', 'Footprint', 'Manufacturer Part', 'Supplier Part'].includes(key)) {
+        parameters.push({ primitiveId, layer, text, key, designator });
+      }
+      continue;
+    }
+    const label = normalize(kind === 'attribute' ? item.value : text);
+    if (!labels.has(label)) labels.set(label, []);
+    labels.get(label)!.push({ primitiveId, layer, kind, parentPrimitiveId });
+  }
+  const missing = [], duplicate = [], detached = [], oppositeSide = [];
+  for (const component of components) {
+    const designator = component.getState_Designator();
+    const primitiveId = component.getState_PrimitiveId();
+    const matches = designator ? labels.get(normalize(designator)) ?? [] : [];
+    const owner = { designator, primitiveId, layer: component.getState_Layer() };
+    if (!matches.length) missing.push(owner);
+    if (matches.length > 1) duplicate.push({ ...owner, matches });
+    const attached = matches.filter(label => label.parentPrimitiveId === primitiveId);
+    if (matches.length && !attached.length) detached.push({ ...owner, matches });
+    const expectedLayer = owner.layer === 1 ? 3 : owner.layer === 2 ? 4 : undefined;
+    if (expectedLayer && attached.length && !attached.some(label => label.layer === expectedLayer)) {
+      oppositeSide.push({ ...owner, matches: attached });
+    }
+  }
+  await params.guard();
+  return { componentCount: components.length, textCount: result.totalSilkscreens, padClearance: result.padClearance,
+    missing, duplicate, detached, oppositeSide, parameters, typography, conflicts, conflictSummary: result.conflictSummary,
+    minFontSize: params.minFontSize, minLineWidth: params.minLineWidth,
+    review: '核对独立文字、接口标注、极性和首脚。参数仅供精简参考，另查封装图形、阻焊开窗和制造文件。' };
 }
 
 /**

@@ -146,6 +146,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 丝印检查与避让
 
+`pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
+
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
 冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
@@ -156,9 +158,17 @@ jlc-bridge/build/jlc-bridge.eext
 
 自动避让只移动元件位号。接口名、电压、极性和其他独立文字保留原位，需要时核实对应引脚后按 ID 手动调整。两个移动工具均支持指定 `documentUuid`，扩展模式需更新扩展包。
 
-三个丝印工具共用 `padClearance`（mil），请按工程和板厂要求设置。默认 0.5 mil 仅为几何筛查值。外框接触或重叠会报告 `overlap_pad`，间距不足会报告 `pad_clearance`，均返回实际外框距离和要求值。
+丝印检查与移动工具共用 `padClearance`（mil），请按工程和板厂要求设置。默认 0.5 mil 仅为几何筛查值。外框接触或重叠会报告 `overlap_pad`，间距不足会报告 `pad_clearance`，均返回实际外框距离和要求值。
 
 写入前重新核对目标丝印的图层、内容、位置和外框，发现变化时停止。移动结果使用画布实际读回的位置和角度。
+
+位号属性只有在显示实际编号时才计入检查。仅显示属性名称 `Designator` 的元件仍会提示缺少位号。
+
+传入 `minFontSize` 和 `minLineWidth`（mil）可检查字号和笔画设置。`typography` 列出低于要求或需要复核阅读方向的文字。最终字形尺寸与笔画还需核对制造文件。
+
+`oppositeSide` 列出关联位号只显示在元件背面的情况。请根据装配方向判断是否需要补充标注。
+
+同面阅读方向相反或镜像设置需要确认的文字会列入 `typography`，供对照装配视角复查。工具不会自动翻转文字。
 
 ### 创建过孔
 
@@ -201,7 +211,7 @@ jlc-bridge/build/jlc-bridge.eext
 | 布线 | `pcb_route_track` `pcb_create_via` `pcb_delete_tracks` `pcb_delete_via` |
 | 铜箔 | `pcb_create_copper_pour` `pcb_create_keepout` `pcb_delete_pour` `pcb_delete_keepout` |
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
-| 丝印 | `pcb_move_silkscreen` `pcb_auto_silkscreen`（自动避让焊盘 / 过孔 / 其它丝印，元件位号也在内） |
+| 丝印 | `pcb_review_silkscreen`（检查位号、字号、笔画与冲突） `pcb_move_silkscreen`（按 ID 移动） `pcb_auto_silkscreen`（自动避让位号） |
 | 检查 | `pcb_run_drc` `sch_run_drc` |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
