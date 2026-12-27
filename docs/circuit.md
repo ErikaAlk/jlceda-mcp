@@ -18,6 +18,8 @@
 
 用 `pcb_get_pads` 核对孔型、偏移和孔壁金属化。用 `pcb_review_insertion` 逐组核对圆孔余量，单排按实物顺序给出连续脚号和针距。按有效脚长、成品板厚及允许伸出量填写 `projection`，核对最短焊脚能否穿出、最长焊脚是否碰壳。需要剪脚时预留剪钳空间。
 
+双排及多排矩形插针按实物顺序填写 `grid.rows`，区分排内针距 `rowPitchMm` 和排间距 `grid.spacingMm`。用 `grid.orientation` 核对观察面与镜像脚序，单排和多排均可用 `rowDirection` 核对首排方向。输入依据独立安装图，另查首脚、键位和实际插接方向。
+
 用 `pcb_review_solder_access` 按实际焊接面和工具尺寸检查焊盘周围的遮挡。同面焊接时填入器件本体范围 `body`，若 `bodyOverlap` 为 null，逐脚复核本体遮挡。另查焊盘露出面积、高度和夹具。详见[手焊插装检查](../README.md#手焊插装检查)。
 
 对于无圆角且边缘与 PCB 坐标轴平行的矩形贴片焊盘，按实际烙铁头宽度和工艺要求设置 `widthMm`、`minContactMm`。逐方向检查 `contactMm`，结合端头尺寸和阻焊开窗核实可接触长度。
