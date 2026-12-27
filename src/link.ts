@@ -96,6 +96,7 @@ export class BridgeLink {
   }
 
   async command(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    if (this.closed) throw new Error('连接已关闭');
     if (this.target) return invoke(this.target, action, params);
     await this.ensureConnected();
     const ws = this.ws;
@@ -150,6 +151,7 @@ export class BridgeLink {
   private async doConnect(): Promise<void> {
     if (this.closed) throw new Error('link 已关闭');
     await this.electBroker();
+    if (this.closed) throw new Error('连接已关闭');
     await this.openSocket();
   }
 
@@ -160,7 +162,9 @@ export class BridgeLink {
   private async electBroker(): Promise<void> {
     if (this.broker) return;
     try {
-      this.broker = await startBroker({ port: this.port, log: this.log });
+      const broker = await startBroker({ port: this.port, log: this.log });
+      if (this.closed) return broker.close();
+      this.broker = broker;
       this.log('本进程当选 broker');
       if (this.electionTimer) {
         clearInterval(this.electionTimer);
@@ -193,6 +197,11 @@ export class BridgeLink {
 
       ws.on('open', () => {
         settled = true;
+        if (this.closed) {
+          ws.close();
+          reject(new Error('连接已关闭'));
+          return;
+        }
         this.ws = ws;
         ws.send(
           JSON.stringify({
