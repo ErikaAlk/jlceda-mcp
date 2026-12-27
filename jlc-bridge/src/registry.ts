@@ -101,6 +101,7 @@ const HANDLERS: Record<string, Handler> = {
   get_pads: (p) => getPads(p),
   get_pads_checked: checkedRead(p => getPads(p)),
   get_tracks: (p) => getTracks(p),
+  get_tracks_checked: checkedRead(p => getTracks(p)),
   get_net_primitives: (p) => getNetPrimitives(p as any),
   get_board_info: () => getBoardInfo(),
   run_drc: () => runDRC(),

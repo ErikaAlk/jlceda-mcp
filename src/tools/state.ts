@@ -43,15 +43,13 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     'pcb_get_tracks',
     '查询走线段',
     {
-      net: z.string().optional().describe('网络名称（可选）'),
-      layer: z.number().optional().describe('层号（可选）'),
+      documentUuid,
+      net: z.string().trim().min(1).optional().describe('网络名称（可选）'),
+      layer: z.number().int().positive().optional().describe('层号（可选）'),
+      offset: z.number().int().safe().nonnegative().default(0).describe('筛选后跳过的走线数量'),
+      limit: z.number().int().min(1).max(10000).optional().describe('本页走线数量，省略时返回全部匹配项'),
     },
-    async ({ net, layer }: { net?: string; layer?: number }) => {
-      const params: Record<string, unknown> = {};
-      if (net !== undefined) params.net = net;
-      if (layer !== undefined) params.layer = layer;
-      return json(await bridge.command('get_tracks', params));
-    },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'get_tracks_checked', params),
   );
 
   server.tool(
@@ -59,11 +57,17 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     '查询焊盘信息，可按元件位号或网络过滤',
     {
       documentUuid,
+      offset: z.number().int().safe().nonnegative().default(0).describe('筛选后跳过的焊盘数量'),
+      limit: z.number().int().min(1).max(10000).default(10000).describe('本页最多返回的焊盘数量'),
       designator: z.string().optional().describe('元件位号，如 U1（可选）'),
       nets: z.array(z.string()).optional().describe('只看这些网络上的焊盘（可选）'),
       includeBBox: z.boolean().optional().describe('是否返回外框（可选，慢一些）'),
     },
-    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'get_pads_checked', params),
+    async (params: Record<string, unknown>) => {
+      const result = await checkedPcbCommand(bridge, 'get_pads_checked', params);
+      if (JSON.parse(result.content[0].text).offset !== params.offset) throw new Error('请更新扩展以支持焊盘分页');
+      return result;
+    },
   );
 
   server.tool(

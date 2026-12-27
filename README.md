@@ -155,9 +155,15 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+### 走线查询
+
+`pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。
+
 ### 丝印检查与避让
 
 `pcb_run_drc`、`pcb_get_silkscreens` 和 `pcb_get_pads` 支持指定 `documentUuid`，检查前后核对目标工程和 PCB。验收时确认返回的 `projectUuid` 和 `documentUuid` 与设计目标一致。
+
+`pcb_get_pads` 先按位号和网络筛选，再用 `offset`、`limit` 分页。全板数量为 `totalPads`，匹配数量为 `matchedPads`，本页数量为 `returnedPads`。将 `nextOffset` 传给下一页的 `offset`，直到它为 `null`。网络统计和可选外框仅覆盖当前页。翻页期间若修改画布，请重新查询。
 
 `pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
 
@@ -169,7 +175,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
-冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
+`pcb_get_silkscreens` 也可传入 `offset` 和 `limit`，按 `nextOffset` 继续查询。`matchedSilkscreens` 统计筛选后的文字总数。冲突检查始终使用整板的可见文字，其他页面的文字仍作为避让对象。
 
 指定 `documentUuid` 后，用 `pcb_preview_silkscreen` 只读预览位号避让。`planned` 是建议移动数量，`details` 列出图层、原位置、建议位置和外框，`currentConflicts` 保留当前画布上的冲突。检查位号与元件的对应关系后，用相同参数调用 `pcb_auto_silkscreen`。执行时会根据当时的画布重新计算。
 

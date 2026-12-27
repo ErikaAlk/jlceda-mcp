@@ -283,6 +283,7 @@ function readPad(row: IPCB_PrimitivePad, owners: Map<string, PadOwner>): any {
  * 位号和所属元件由 mapPadOwners() 从元件那头反查。
  */
 export async function getPads(params?: {
+  offset?: number;
   nets?: string[] | string;
   designator?: string;
   limit?: number;
@@ -296,6 +297,8 @@ export async function getPads(params?: {
   const limitRaw = Number(params?.limit);
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10000;
   const includeBBox = Boolean(params?.includeBBox);
+  const offset = params?.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('焊盘起始位置需要非负整数');
 
   const netsInput = Array.isArray(params?.nets)
     ? params?.nets
@@ -308,18 +311,15 @@ export async function getPads(params?: {
   const designatorFilter = String(params?.designator || '').trim().toUpperCase();
 
   const pads: any[] = [];
+  let matchedPads = 0;
   for (const row of rows) {
+    if (netFilter.size > 0 && !netFilter.has((row.getState_Net() || '').toUpperCase())) continue;
+    if (designatorFilter && owners.get(row.getState_PrimitiveId())?.designator.toUpperCase() !== designatorFilter) continue;
+    matchedPads++;
+    if (matchedPads <= offset || pads.length >= limit) continue;
     const pad = readPad(row, owners);
-    if (netFilter.size > 0 && !netFilter.has(pad.net.toUpperCase())) continue;
-    if (designatorFilter && pad.designator.toUpperCase() !== designatorFilter) continue;
-
-    if (includeBBox) {
-      const bbox = await getBBoxOfPrimitive(row);
-      if (bbox) pad.bbox = bbox;
-    }
-
+    if (includeBBox) pad.bbox = await primitiveBox('焊盘', pad.primitiveId);
     pads.push(pad);
-    if (pads.length >= limit) break;
   }
 
   const netStats = new Map<string, number>();
@@ -331,6 +331,7 @@ export async function getPads(params?: {
 
   return {
     totalPads: rows.length,
+    matchedPads, offset, nextOffset: offset + pads.length < matchedPads ? offset + pads.length : null,
     returnedPads: pads.length,
     nets: Array.from(netStats.entries())
       .map(([name, padCount]) => ({ name, padCount }))
@@ -339,12 +340,17 @@ export async function getPads(params?: {
   };
 }
 
-export async function getTracks(params: { net?: string; layer?: number }): Promise<any> {
+export async function getTracks(params: { net?: string; layer?: number; offset?: number; limit?: number }): Promise<any> {
   const api = edaApi();
   if (!api?.pcb_PrimitiveLine?.getAll) throw new Error('这版 嘉立创EDA 不支持走线查询');
 
   const rows: IPCB_PrimitiveLine[] = await api.pcb_PrimitiveLine.getAll(params?.net, params?.layer);
-  const tracks = rows.map(r => {
+  const offset = params?.offset ?? 0;
+  const limit = params?.limit ?? rows.length;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0) {
+    throw new Error('走线起始位置和数量需要非负整数');
+  }
+  const tracks = rows.slice(offset, offset + limit).map(r => {
     const primitiveId = r.getState_PrimitiveId();
     if (!primitiveId) throw new Error('走线缺少图元 ID');
     return {
@@ -353,7 +359,8 @@ export async function getTracks(params: { net?: string; layer?: number }): Promi
       endX: r.getState_EndX(), endY: r.getState_EndY(), width: r.getState_LineWidth(),
     };
   });
-  return { tracks, count: tracks.length };
+  return { tracks, count: tracks.length, matchedTracks: rows.length, offset,
+    nextOffset: offset + tracks.length < rows.length ? offset + tracks.length : null };
 }
 
 export async function getNetPrimitives(params: { net: string }): Promise<any> {
