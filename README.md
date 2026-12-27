@@ -159,6 +159,12 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+### 手焊插装检查
+
+调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。
+
+全部尺寸按毫米输入。根据加工资料填写设计孔径与最小成品孔径之差 `holeReductionMm`。按孔位和引脚公差填写最大相对偏心 `radialOffsetMm`，另给出最小直径余量 `minClearanceMm`。工具用最小成品孔径减去圆针最大直径或矩形针最大对角线，再减去两倍偏心，得到 `clearanceMm`。检查 `reasons` 和 `uncheckedPads`，槽孔、贴片和非金属化孔均需另行核对。
+
 ### 走线查询
 
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。

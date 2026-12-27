@@ -1,0 +1,66 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
+
+const size = z.number().finite().positive();
+const allowance = z.number().finite().nonnegative();
+const name = z.string().trim().min(1);
+const hole = z.object({
+  shape: z.enum(['ROUND', 'SLOT']), diameter: size, metallization: z.boolean(),
+  offsetX: z.number().finite(), offsetY: z.number().finite(),
+});
+const padsResult = z.object({
+  projectUuid: name, documentUuid: name, nextOffset: z.null(),
+  pads: z.array(z.object({
+    primitiveId: name, parentPrimitiveId: name, padNumber: z.string(), net: z.string(),
+    x: z.number().finite(), y: z.number().finite(), hole: hole.nullable(),
+  })),
+});
+const pin = z.discriminatedUnion('shape', [
+  z.object({ shape: z.literal('round'), maxDiameterMm: size }),
+  z.object({ shape: z.literal('rect'), maxWidthMm: size, maxThicknessMm: size }),
+]);
+
+export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
+  server.tool('pcb_review_insertion', '只读核对端子和排针的圆孔插装余量，按最大引脚截面和最小成品孔计算。尺寸单位为毫米。', {
+    documentUuid: name, designator: name.describe('端子或排针位号'),
+    padNumbers: z.array(name).min(1).optional().describe('相同截面的引脚编号，省略时逐项检查全部焊盘'),
+    pin: pin.describe('圆针填最大直径，矩形针填最大宽度、厚度，方针两项相同'),
+    holeReductionMm: allowance.describe('设计孔径到最小成品孔径的最大减小量，按板厂资料填写'),
+    radialOffsetMm: allowance.describe('孔与引脚中心最大相对偏差，包含孔位和引脚位置公差'),
+    minClearanceMm: allowance.describe('考虑偏差后要求的最小直径余量'),
+  }, async args => {
+    const { documentUuid, designator, padNumbers, pin } = args;
+    const reply = await checkedPcbCommand(bridge, 'get_pads_checked', { documentUuid, designator });
+    const data = padsResult.parse(JSON.parse(reply.content[0].text));
+    if (!data.pads.length) throw new Error(`未找到 ${designator} 的焊盘`);
+    if (new Set(data.pads.map(p => p.parentPrimitiveId)).size !== 1) throw new Error('位号对应多个元件');
+    if (padNumbers && new Set(padNumbers).size !== padNumbers.length) throw new Error('请去除重复的焊盘编号');
+    const selected = padNumbers ? padNumbers.map(number => {
+      const matches = data.pads.filter(p => p.padNumber === number);
+      if (matches.length !== 1) throw new Error(`焊盘 ${number} 不存在或不唯一`);
+      return matches[0];
+    }) : data.pads;
+    const pinDiameterMm = pin.shape === 'round' ? pin.maxDiameterMm : Math.hypot(pin.maxWidthMm, pin.maxThicknessMm);
+    const requiredHoleMm = pinDiameterMm + args.holeReductionMm + 2 * args.radialOffsetMm + args.minClearanceMm;
+    if (!Number.isFinite(requiredHoleMm)) throw new Error('请核对引脚尺寸及公差');
+    const rows = selected.map(({ primitiveId, padNumber, net, hole }) => {
+      const reasons = [];
+      const pad = { primitiveId, padNumber, net };
+      if (!hole) return { ...pad, reasons: ['无钻孔，请核对是否为贴片焊盘'] };
+      if (!hole.metallization) reasons.push('非金属化孔，请核对用途和电气连接');
+      if (hole.shape !== 'ROUND') return { ...pad, reasons: [...reasons, '槽孔需要按长轴、短轴和方向单独核对'] };
+      const designHoleMm = hole.diameter * 0.0254;
+      const minFinishedHoleMm = designHoleMm - args.holeReductionMm;
+      const clearanceMm = minFinishedHoleMm - pinDiameterMm - 2 * args.radialOffsetMm;
+      if (clearanceMm <= 0 || clearanceMm < args.minClearanceMm) reasons.push('圆孔插装余量不足');
+      return { ...pad, designHoleMm, minFinishedHoleMm, clearanceMm, reasons };
+    });
+    const result = { projectUuid: data.projectUuid, documentUuid, designator, pinDiameterMm, requiredHoleMm,
+      rows, reviewCount: rows.filter(r => r.reasons.length).length,
+      uncheckedPads: data.pads.filter(p => !selected.includes(p)).map(p => p.padNumber),
+      note: '仅检查圆孔截面。请另查整排孔距、板厚、焊脚伸出量和工具空间，并用实物试装。' };
+    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  });
+}
