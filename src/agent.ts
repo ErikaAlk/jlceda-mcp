@@ -146,7 +146,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           rotation: { type: 'number', description: '旋转角度（可选）' },
         }, required: ['designator', 'x', 'y'],
       },
-      execute: async (p) => bridge.command('relocate_component_verified', p),
+      execute: async (p) => bridge.command('relocate_component_with_readback', p),
     },
 
     // --- 走线 / 过孔 ---

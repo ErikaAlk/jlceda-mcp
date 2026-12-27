@@ -11,7 +11,7 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
     documentUuid: z.string().trim().min(1).optional().describe('指定预览时的 PCB 文档，省略时使用当前 PCB'),
   });
   function componentTool(name: string, description: string, action: string) {
-    const schema = action === 'relocate_component_verified' ? move.extend({
+    const schema = action === 'relocate_component_with_readback' ? move.extend({
       expectedComponentId: z.string().trim().min(1).optional().describe('预览返回的 componentId'),
       expectedTrackIds: z.array(z.string().trim().min(1)).optional().describe('预览中 affectedTracks 的全部 id，变化时停止'),
     }) : move;
@@ -20,7 +20,7 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   }
   componentTool('pcb_move_component', '移动元件到指定坐标 (mil)', 'move_component');
   componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');
-  componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_verified');
+  componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_with_readback');
 
   server.tool('pcb_batch_move', '批量移动多个元件', {
     moves: z.array(z.object({
