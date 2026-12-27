@@ -242,11 +242,17 @@ export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
     if (!api.rebuildAllCopperRegions) throw new Error('当前 EDA 尚未支持重建覆铜');
     const changed: string[] = [];
     if (p.removeIslands === true) {
-      for (const pour of await api.getAll()) {
-        if (!pour.getState_PreserveSilos()) continue;
+      const pours: IPCB_PrimitivePour[] = await api.getAll();
+      const pending = pours.filter(pour => pour.getState_PreserveSilos());
+      const locked = pending.filter(pour => pour.getState_PrimitiveLock());
+      if (locked.length) {
+        throw new Error(`待修改的铺铜区域已锁定：${locked.map(pour => pour.getState_PrimitiveId()).join('、')}`);
+      }
+      for (const pour of pending) {
         await active(p, 3);
         pour.toAsync();
         await pour.reset();
+        if (!pour.getState_PreserveSilos()) continue;
         if (pour.getState_PrimitiveLock()) throw new Error('请核对被锁定的铺铜区域');
         pour.setState_PreserveSilos(false);
         await active(p, 3);
