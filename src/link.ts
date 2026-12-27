@@ -10,7 +10,7 @@
 import WebSocket from 'ws';
 import { invoke, sessions } from './session.js';
 import { randomUUID } from 'node:crypto';
-import { startBroker, type BrokerHandle } from './broker.js';
+import { COMMAND_TIMEOUT_MS, startBroker, type BrokerHandle } from './broker.js';
 import {
   PROTOCOL_VERSION,
   parseMessage,
@@ -19,7 +19,6 @@ import {
   type EdaPeerInfo,
 } from './protocol.js';
 
-const COMMAND_TIMEOUT_MS = 60_000;
 const RECONNECT_DELAY_MS = 1_500;
 /** 当 broker 的那个会话退出后，多久尝试一次接管 */
 const ELECTION_RETRY_MS = 5_000;
@@ -111,7 +110,7 @@ export class BridgeLink {
         reject(
           new Error(
             `命令 '${action}' 等了 ${COMMAND_TIMEOUT_MS / 1000} 秒没有结果。` +
-              `EDA 那边可能正卡在一个大操作上，或者扩展中途断开了。`,
+              `操作可能仍在执行，请先核对画布，避免重复写入。`,
           ),
         );
       }, COMMAND_TIMEOUT_MS);
