@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from dataclasses import replace
 from io import BytesIO
 from itertools import groupby
@@ -9,6 +10,7 @@ import sys
 import warnings
 
 from gerbonara import GerberFile
+from gerbonara.excellon import ExcellonFile
 from gerbonara.apertures import CircleAperture, RectangleAperture
 from gerbonara.graphic_objects import Arc as ArcObject, Flash, Line
 from gerbonara.graphic_primitives import Arc, Circle
@@ -132,14 +134,47 @@ def layer(archive, suffix):
     return area, count
 
 
-def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum):
+def drill_layers(archive):
+    supported = {'drill_pth_through.drl': 'PTH', 'drill_npth_through.drl': 'NPTH'}
+    drills = {}
+    for entry in archive.infolist():
+        path = PurePosixPath(entry.filename)
+        if path.suffix.lower() != '.drl':
+            continue
+        name = supported.get(path.name.lower())
+        if not name or name in drills or entry.file_size > 32 * 1024**2:
+            raise ValueError('存在无法区分孔层的钻孔文件、重复文件或文件超过 32 MiB')
+        with warnings.catch_warnings(record=True) as notices:
+            warnings.simplefilter('always')
+            file = ExcellonFile.from_string(archive.read(entry).decode('utf-8-sig'))
+        for notice in notices:
+            if not str(notice.message).endswith('"G90": G90 header statement found after end of header'):
+                raise ValueError(f'{name} 钻孔文件需要复核：{notice.message}')
+        shapes = [primitive_area(shape, name) for obj in file.objects for shape in obj.to_primitives(MM)]
+        drills[name] = (geo.union_all(shapes), len(shapes), bool(notices))
+    if not drills:
+        raise ValueError('未找到贯穿钻孔文件，请确认板上是否有钻孔')
+    return drills
+
+
+def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=None, drill_minimum=None):
     ink, strokes = layer(archive, silk_ext)
     mask, openings = layer(archive, mask_ext)
     result = dict(silk=silk_ext, mask=mask_ext, silkPrimitives=strokes, maskPrimitives=openings)
     if board is not None:
         result['edges'] = check_edges(ink, board, edge_minimum)
+    if drills:
+        result['drills'] = {
+            name: dict(primitives=count, requiredMm=drill_minimum, absoluteModeAfterHeader=notice,
+                       **check_openings(ink, holes, drill_minimum, '钻孔层为空'))
+            for name, (holes, count, notice) in drills.items()
+        }
+    return dict(result, **check_openings(ink, mask, minimum, '阻焊开窗为空'))
+
+
+def check_openings(ink, mask, minimum, empty):
     if ink.is_empty or mask.is_empty:
-        return dict(result, status='丝印为空' if ink.is_empty else '阻焊开窗为空', issues=[], issueCount=0)
+        return dict(status='丝印为空' if ink.is_empty else empty, issues=[], issueCount=0)
     regions = geo.get_parts(mask)
     distances = geo.distance(regions, ink)
     flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
@@ -152,18 +187,25 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum):
         kind = '接触或重叠' if distance == 0 else '间距不足' if distance < minimum - 2 * ERROR_MM else '接近误差边界'
         issues.append(dict(kind=kind, distanceMm=distance, positionMm=[point.x, point.y],
                            openingBoundsMm=opening.bounds, overlapMm2=overlap.area))
-    return dict(result, status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
+    return dict(status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
                 issueCount=len(flagged), issues=issues)
 
 
 def main():
-    minimum = float(sys.argv[1]) * 0.0254
-    edge_minimum = float(sys.argv[2]) * 0.0254 if len(sys.argv) > 2 else None
+    parser = ArgumentParser()
+    parser.add_argument('pad', type=float)
+    parser.add_argument('--edge', type=float)
+    parser.add_argument('--drill', type=float)
+    args = parser.parse_args()
+    minimum = args.pad * 0.0254
+    edge_minimum = args.edge * 0.0254 if args.edge is not None else None
+    drill_minimum = args.drill * 0.0254 if args.drill is not None else None
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as archive:
         board = board_outline(read_layer(archive, '.GKO')) if edge_minimum is not None else None
+        drills = drill_layers(archive) if drill_minimum is not None else None
         result = dict(requiredMm=minimum, arcToleranceMm=ERROR_MM,
-                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum),
-                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum))
+                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum, drills, drill_minimum),
+                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum, drills, drill_minimum))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 
