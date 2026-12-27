@@ -1,0 +1,185 @@
+import { statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { Worker } from 'node:worker_threads';
+import { lcscCode, type Stock } from './inventory.js';
+
+interface Part {
+  cls: string;
+  pkg: string;
+  key: string;
+  valueKey: string;
+  mpnReal: string;
+  unitAssumed: boolean;
+  warnings: string[];
+}
+interface Core {
+  normalizePart(raw: object): Part;
+  checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
+}
+export interface Demand {
+  gap?: { quantity: number };
+  required: number;
+  designator: string;
+  comment: string;
+  value: string;
+  footprint: string;
+  mpn: string;
+}
+
+// 每条边记录剩余数量。反向边允许把先前的候选换到另一批兼容库存。
+interface Edge { to: number; capacity: number; reverse: number }
+function connect(graph: Edge[][], from: number, to: number, capacity: number) {
+  const edge = { to, capacity, reverse: graph[to].length };
+  graph[to].push({ to: from, capacity: 0, reverse: graph[from].length });
+  graph[from].push(edge);
+  return edge;
+}
+
+function allocate(graph: Edge[][], source: number, sink: number) {
+  const level = new Int32Array(graph.length);
+  const next = new Int32Array(graph.length);
+  function send(node: number, quantity: number): number {
+    if (node === sink) return quantity;
+    const edges = graph[node];
+    for (; next[node] < edges.length; next[node]++) {
+      const edge = edges[next[node]];
+      if (!edge.capacity || level[edge.to] !== level[node] + 1) continue;
+      const sent = send(edge.to, Math.min(quantity, edge.capacity));
+      if (sent) {
+        edge.capacity -= sent;
+        graph[edge.to][edge.reverse].capacity += sent;
+        return sent;
+      }
+    }
+    return 0;
+  }
+  for (;;) {
+    level.fill(-1);
+    level[source] = 0;
+    const queue = [source];
+    for (const node of queue) {
+      for (const edge of graph[node]) {
+        if (edge.capacity && level[edge.to] < 0) {
+          level[edge.to] = level[node] + 1;
+          queue.push(edge.to);
+        }
+      }
+    }
+    if (level[sink] < 0) return;
+    next.fill(0);
+    while (send(source, Number.MAX_SAFE_INTEGER)) { /* 用完当前层的路径 */ }
+  }
+}
+
+export function planPicking(inventory: Stock[], reserved: Map<string, number>) {
+  const remaining = new Map(reserved);
+  const picks = new Map<string, { location: string; quantity: number; mpn: string }[]>();
+  // 优先用完余量少的批次，相同数量按库位顺序取料。
+  const batches = [...inventory].sort((a, b) => a.qty - b.qty || a.location.localeCompare(b.location));
+  const surplus = [];
+  for (const item of batches) {
+    const code = lcscCode(item.lcsc);
+    const required = remaining.get(code) ?? 0;
+    const quantity = Math.min(item.qty, required);
+    if (quantity) {
+      remaining.set(code, required - quantity);
+      if (!picks.has(code)) picks.set(code, []);
+      picks.get(code)!.push({ location: item.location, quantity, mpn: item.mpn });
+    }
+    if (item.qty > quantity) surplus.push({ item, free: item.qty - quantity });
+  }
+  return { picks, surplus };
+}
+
+// 规格分配不阻塞桥接心跳，模块的日志和错误路径也不进入 MCP 通道。
+export function matchStock(...args: Parameters<typeof suggestStock>) {
+  return new Promise<ReturnType<typeof suggestStock>>((resolve, reject) => {
+    const worker = new Worker(new URL('./stock-worker.js', import.meta.url), {
+      workerData: args, stdout: true, stderr: true,
+    });
+    worker.stdout.resume();
+    worker.stderr.resume();
+    const timer = setTimeout(() => {
+      reject(new Error('库存规格匹配超时'));
+      void worker.terminate();
+    }, 30000);
+    worker.once('message', result => {
+      resolve(result);
+      void worker.terminate();
+    });
+    worker.once('error', () => reject(new Error('库存规格匹配失败，请检查本地匹配模块及其依赖')));
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('库存规格匹配进程已退出，未返回结果'));
+    });
+  });
+}
+
+export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],
+  demands: Demand[]) {
+  if (!statSync(corePath, { throwIfNoEntry: false })?.isFile()) throw new Error('找不到库存管家的本地匹配模块');
+  const core: Core = createRequire(import.meta.url)(corePath);
+  if (typeof core?.normalizePart !== 'function' || typeof core?.checkSpecs !== 'function') {
+    throw new Error('库存管家的本地匹配模块缺少规格核对接口');
+  }
+  const stock = surplus.map(({ item, free }, index) => {
+    const part = core.normalizePart({ ...item, loadCap: item.load_cap });
+    return { part, item, free, node: demands.length + index };
+  });
+
+  const requests = demands.map((demand, index) => {
+    const need = core.normalizePart(demand);
+    const candidates = stock.flatMap(batch => {
+      const { part, free } = batch;
+      if (!free || !need.pkg || need.pkg !== part.pkg || need.cls !== part.cls) return [];
+      const sameModel = !!need.mpnReal && !/^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)
+        && need.mpnReal === part.mpnReal;
+      const equivalent = ['R', 'C', 'L', 'XTAL'].includes(need.cls) &&
+        !!need.valueKey && need.key === part.key && !need.unitAssumed && !part.unitAssumed;
+      if (!sameModel && !equivalent) return [];
+      if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return [];
+      const check = core.checkSpecs(need, part);
+      if (check.ok === false) return [];
+      return [{ batch, sameModel, check }];
+    });
+    candidates.sort((a, b) => Number(b.check.ok === true) - Number(a.check.ok === true)
+      || Number(b.sameModel) - Number(a.sameModel) || b.batch.free - a.batch.free);
+    return { index, need, candidates };
+  });
+  requests.sort((a, b) => a.candidates.length - b.candidates.length);
+  const source = demands.length + stock.length;
+  const sink = source + 1;
+  const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
+  const groupNodes = new Map<NonNullable<Demand['gap']>, number>();
+  for (const batch of stock) connect(graph, batch.node, sink, batch.free);
+  const assignments = requests.map(({ index, need, candidates }) => {
+    const { required: quantity, gap } = demands[index];
+    // 同料号的位号共享缺口，原装件留给缺少替代选择的位号。
+    if (gap && !groupNodes.has(gap)) {
+      const node = graph.length;
+      graph.push([]);
+      groupNodes.set(gap, node);
+      connect(graph, source, node, gap.quantity);
+    }
+    connect(graph, gap ? groupNodes.get(gap)! : source, index, quantity);
+    return { index, need, candidates: candidates.map(candidate => ({
+      ...candidate, edge: connect(graph, index, candidate.batch.node, quantity),
+    })) };
+  });
+  allocate(graph, source, sink);
+  const result = new Map<number, { quantity: number; item: Stock; match: string; review: string[] }[]>();
+  let suggestedQuantity = 0;
+  for (const { index, need, candidates } of assignments) {
+    const suggestions = [];
+    for (const { batch, sameModel, check, edge } of candidates) {
+      const quantity = demands[index].required - edge.capacity;
+      if (!quantity) continue;
+      const { item, part } = batch;
+      suggestions.push({ quantity, item, match: sameModel ? '同型号' : '同规格',
+        review: [...need.warnings, ...part.warnings, ...check.reasons, '请核对封装、引脚和器件额定参数'] });
+      suggestedQuantity += quantity;
+    }
+    result.set(index, suggestions);
+  }
+  return { byRow: result, suggestedQuantity };
+}

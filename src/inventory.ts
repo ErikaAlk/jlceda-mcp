@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { Ajv } from 'ajv/dist/jtd.js';
 
@@ -11,6 +11,8 @@ const config = z.object({
   user: z.string().regex(/^[a-z_][a-z0-9_-]*$/),
   database: z.string().regex(/^\/[a-zA-Z0-9_./-]+$/),
   programData: z.string().min(1).optional(),
+  corePath: z.string().refine(path => isAbsolute(path) && basename(path) === 'core.js' &&
+    (process.platform !== 'win32' || /^[a-z]:[/\\]/i.test(path))).optional(),
 }).strict();
 const textField = z.string().nullable().transform(value => value ?? '');
 const item = z.object({
@@ -42,7 +44,11 @@ export function stockByCode(items: Stock[]) {
 export const inventoryConfigured = () => existsSync(file);
 const parse = new Ajv().compileParser({});
 
-export async function readInventory(): Promise<Stock[]> {
+export async function readInventory() {
+  return (await readStockSnapshot()).items;
+}
+
+export async function readStockSnapshot() {
   const raw = await new Promise<string>((resolve, reject) => {
     readFile(file, 'utf8', (error, data) => {
       if (error) return reject(new Error(`无法读取库存配置（${error.code}）`));
@@ -70,5 +76,5 @@ export async function readInventory(): Promise<Stock[]> {
   });
   const rows = item.array().safeParse(parse(stdout));
   if (!rows.success) throw new Error('库存数据格式错误，请核对库存管家字段和 SSH 输出');
-  return rows.data;
+  return { items: rows.data, corePath: settings.data.corePath };
 }

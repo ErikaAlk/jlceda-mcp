@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, lcscCode, readInventory, stockByCode } from '../inventory.js';
+import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
+import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -66,35 +67,61 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
-      const [{ parts, meta }, stock] = await Promise.all([readDesign(bridge, args.netlist), readInventory()]);
+      const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
-      const groups = new Map<string, { available: number; designators: string[] }>();
-      const unchecked: { designator: string; part: string; name: string; footprint: string }[] = [];
+      const groups = new Map<string, { available: number; specs: Demand[]; missing: number[] }>();
+      const demands: Demand[] = [];
+      const unchecked = [];
       let excluded = 0;
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
         const available = lookup(p.Supplier, part);
+        const spec = { designator, footprint: p.FootprintName, value: p.Value,
+          comment: p.Name, mpn: p['Manufacturer Part'] };
         if (available === undefined) {
-          unchecked.push({ designator, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name,
-            footprint: p.FootprintName });
+          unchecked.push({ ...spec, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
+          demands.push({ ...spec, required: args.boards });
           continue;
         }
-        if (!groups.has(part)) groups.set(part, { available, designators: [] });
-        groups.get(part)!.designators.push(designator);
+        if (!groups.has(part)) groups.set(part, { available, specs: [], missing: [] });
+        groups.get(part)!.specs.push({ ...spec, required: args.boards });
       }
-      const checked = [...groups].map(([part, { available, designators }]) => {
+      const reservations = new Map<string, number>();
+      for (const [part, group] of groups) {
+        const required = group.specs.length * args.boards;
+        reservations.set(part, required);
+        if (required <= group.available) continue;
+        const gap = { quantity: required - group.available };
+        for (const spec of group.specs) {
+          group.missing.push(demands.length);
+          demands.push({ ...spec, gap });
+        }
+      }
+      const { picks, surplus } = planPicking(stock, reservations);
+      const suggestions = corePath ? await matchStock(corePath, surplus, demands) : undefined;
+      let shortageCandidateQuantity = 0;
+      const checked = [...groups].map(([part, { available, specs, missing }]) => {
+        const designators = specs.map(spec => spec.designator);
         const required = args.boards * designators.length;
-        return { part, designators, required, available, shortage: Math.max(0, required - available) };
+        const alternatives = suggestions && missing.flatMap(index => suggestions.byRow.get(index)!.map(candidate =>
+          ({ ...candidate, designator: demands[index].designator })));
+        for (const row of alternatives ?? []) shortageCandidateQuantity += row.quantity;
+        return { part, designators, required, available, shortage: Math.max(0, required - available),
+          picks: picks.get(part) ?? [], suggestions: alternatives };
       }).sort((a, b) => b.shortage - a.shortage);
+      const suggestedQuantity = suggestions && suggestions.suggestedQuantity - shortageCandidateQuantity;
       const rows = [
         ...checked.filter(row => row.shortage > 0),
-        ...unchecked.map(({ designator, ...info }) => ({ ...info, designators: [designator],
+        ...unchecked.map(({ designator, index, ...info }) => ({ ...info, designators: [designator],
+          suggestions: suggestions?.byRow.get(index),
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
       ];
       return result(rows, args, { ...meta, boards: args.boards, excluded,
         required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
+        suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
+        withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
