@@ -139,8 +139,12 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   server.tool('sch_connect_pins', '核对两个引脚和指定网络，网络冲突时停止。可指定折点，默认使用水平再垂直的路径。', {
     ...target, from: endpoint, to: endpoint, net: name.optional().describe('新网络指定名称，接入已有导线时省略并继承网络'),
     via: z.array(point).max(128).optional(),
-  }, async params => ({ content: [{ type: 'text' as const,
-    text: JSON.stringify(await bridge.command('sch_connect_pins_checked', params)) }] }));
+  }, params => bridge.withinSession(async () => {
+    const created = z.object({ primitiveId: name, projectUuid: name, expectedNet: name.optional() })
+      .parse(await bridge.command('sch_connect_pins_checked', params));
+    const verified = await bridge.command('sch_verify_connection', { ...params, ...created });
+    return { content: [{ type: 'text' as const, text: JSON.stringify(verified) }] };
+  }));
   tool('sch_get_wires', '按网络查看原理图导线 ID 和折点', { ...target, net: name.optional() });
   tool('sch_remove_primitive', '按图元 ID 删除当前页的整个导线组或单个器件。删除器件后需复核相连导线。', {
     ...target, kind: z.enum(['wire', 'device']), primitiveId: name,

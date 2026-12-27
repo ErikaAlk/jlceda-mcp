@@ -90,6 +90,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 `sch_connect_pins` 在创建导线前根据网表核对两个引脚及可选的 `net`。已有网络名不一致，或无法在网表中唯一定位引脚时，工具会停止写入。扩展模式需更新扩展包。
 
+创建后会重新导出网表，核对两个引脚与预期网络，返回实际网络名 `verifiedNet`。如果提示已创建导线但核对失败，请检查原理图再决定如何处理。
+
 ### 连接库存管家
 
 在运行 MCP 的用户主目录创建 `.config/jlceda-mcp/inventory.json`，然后重启 MCP。示例使用已配置密钥和主机指纹的 SSH 别名。

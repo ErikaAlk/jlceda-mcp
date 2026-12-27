@@ -133,7 +133,22 @@ async function connect(p: Params) {
   await active(p, 1);
   const api = edaApi().sch_PrimitiveWire;
   const wire = requireValue(await api.create(line, p.net), '导线创建失败');
-  return wireInfo(requireValue(await api.get(wire.getState_PrimitiveId()), '导线创建后无法读回'));
+  const id = wire.getState_PrimitiveId();
+  await active(p, 1);
+  const read = wireInfo(requireValue(await api.get(id), `导线创建后无法读回，请核对 ${id}`));
+  return { ...read, expectedNet: [...nets][0], projectUuid: (await edaApi().dmt_Project.getCurrentProjectInfo()).uuid };
+}
+
+// 4.1 的网表在创建导线的命令结束后才刷新。
+async function verifyConnection(p: Params) {
+  const [fromNet, toNet] = await endpointNets(p);
+  await active(p, 1);
+  const read = wireInfo(requireValue(await edaApi().sch_PrimitiveWire.get(p.primitiveId),
+    `导线创建后无法读回，请核对 ${p.primitiveId}`));
+  if (!fromNet || fromNet !== toNet || (p.expectedNet && fromNet !== p.expectedNet) || (read.net && read.net !== fromNet)) {
+    throw new Error(`已创建导线 ${p.primitiveId}，引脚网络读回不符（${fromNet || '未连接'}、${toNet || '未连接'}），请检查画布`);
+  }
+  return { ...read, verifiedNet: fromNet };
 }
 
 async function outline(p: Params) {
@@ -218,6 +233,7 @@ export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
   sch_get_pins: p => pins(p, p.designator),
   sch_connect_pins: connect,
   sch_connect_pins_checked: connect,
+  sch_verify_connection: verifyConnection,
   sch_get_wires: async p => {
     await active(p, 1);
     return (await edaApi().sch_PrimitiveWire.getAll(p.net)).map(wireInfo);
