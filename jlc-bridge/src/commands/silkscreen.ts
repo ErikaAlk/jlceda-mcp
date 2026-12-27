@@ -433,7 +433,8 @@ export async function moveSilkscreen(params: {
   const move: SilkMove = { x: Number(params.x), y: Number(params.y) };
   if (params.rotation !== undefined) move.rotation = Number(params.rotation);
 
-  const silk = (await collectSilkscreenRows()).find(s => s.row.getState_PrimitiveId() === primitiveId);
+  const rows = await collectSilkscreenRows();
+  const silk = rows.find(s => s.row.getState_PrimitiveId() === primitiveId);
   if (!silk) throw new Error(`找不到可见丝印 ${primitiveId}`);
   const item = await buildSilkscreenItem(silk, new Set());
   if (item.locked) throw new Error('丝印已锁定');
@@ -441,9 +442,17 @@ export async function moveSilkscreen(params: {
   const minimum = clearance(params.padClearance);
   const boardBox = await getBoardBoundingBox();
   if (!boardBox) throw new Error('无法核对板框范围，请先检查板框');
+  const neighbours: { id: string; box: Box }[] = [];
+  for (const other of rows) {
+    if (other === silk || other.row.getState_Layer() !== item.layer) continue;
+    const id = other.row.getState_PrimitiveId();
+    neighbours.push({ id, box: await primitiveBox('丝印', id) });
+  }
   const checkPosition = (box: Box) => {
     if (!boxInside(box, boardBox)) throw new Error('丝印外框超出板框范围');
     checkPads(box, item.layer, pads, minimum);
+    const overlap = neighbours.find(other => boxIntersects(box, other.box, 0.5));
+    if (overlap) throw new Error(`丝印与同面文字 ${overlap.id} 重叠或间距不足`);
   };
   checkPosition(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation));
   const actual = await writeMove(silk, item, move, params.guard);
