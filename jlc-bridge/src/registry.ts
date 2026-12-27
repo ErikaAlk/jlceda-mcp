@@ -47,6 +47,15 @@ import { assertTarget, designCommands } from './commands/design';
 
 type Handler = (params: Record<string, any>) => Promise<any> | any;
 
+function checkedRead(read: Handler): Handler {
+  return async params => {
+    if (typeof params.guard !== 'function') throw new Error('请先指定读取目标 PCB');
+    const result = await read(params);
+    await params.guard();
+    return result;
+  };
+}
+
 const checkedRelocation: Handler = p => {
   if (typeof p.guard !== 'function') throw new Error('请先指定搬迁目标 PCB');
   return relocateComponent(p as any);
@@ -94,6 +103,7 @@ const HANDLERS: Record<string, Handler> = {
   get_net_primitives: (p) => getNetPrimitives(p as any),
   get_board_info: () => getBoardInfo(),
   run_drc: () => runDRC(),
+  run_drc_checked: checkedRead(() => runDRC()),
   screenshot: () => takeScreenshot(),
 
   // PCB 写

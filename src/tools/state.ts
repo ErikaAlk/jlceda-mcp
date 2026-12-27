@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
 import { sessions } from '../session.js';
+import { checkedPcbCommand } from './pcb-target.js';
+
+const documentUuid = z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB');
 
 const json = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
@@ -33,9 +36,8 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     return json(data);
   });
 
-  server.tool('pcb_run_drc', '运行 PCB 设计规则检查 (DRC)', {}, async () => {
-    return json(await bridge.command('run_drc'));
-  });
+  server.tool('pcb_run_drc', '运行 PCB 设计规则检查 (DRC)', { documentUuid },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'run_drc_checked', params));
 
   server.tool(
     'pcb_get_tracks',
