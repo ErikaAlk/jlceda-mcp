@@ -170,6 +170,17 @@ jlc-bridge/build/jlc-bridge.eext
 
 同面阅读方向相反或镜像设置需要确认的文字会列入 `typography`，供对照装配视角复查。工具不会自动翻转文字。
 
+### 核对制造文件
+
+`pcb_review_gerber` 使用当前 PCB 导出的普通 Gerber，在本机按顶面和底面比较实际丝印与阻焊开窗，包含文字、封装线和标记。需更新扩展或使用专业版命令行。在项目根目录安装检查环境。
+
+```powershell
+uv venv .project/gerber --python 3.12
+uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requirements.txt
+```
+
+也可通过 `JLC_GERBER_PYTHON` 指定装有上述依赖的解释器绝对路径。请求传入 `documentUuid` 与 `padClearance`（mil）。返回的坐标和间距以 Gerber 原点为准，单位为毫米。每面按距离列出最接近的 100 个问题区域。圆弧按 0.0005 mm 离散，距离接近误差边界时需要人工核对。缺层、空层、彩色丝印及导出裁切需单独确认。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。
