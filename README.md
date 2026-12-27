@@ -130,6 +130,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 核对多页或多个备料视图时，把首次返回的 `revision` 作为后续请求的 `expectedRevision`。每次查询都会重新计算，板数或备料结果发生变化时会提示重新查询。切换视图、筛选问题行和翻页均可沿用同一个版本标识。
 
+翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
+
 ### 预览 PCB 元件搬迁
 
 扩展模式请先更新同一版本的扩展包。新版服务使用带文档检查的搬迁命令，旧扩展会拒绝执行。4.1 命令行模式直接使用构建后的命令。

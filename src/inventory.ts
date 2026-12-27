@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
@@ -23,6 +24,15 @@ const item = z.object({
   current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
 export type Stock = z.infer<typeof item>;
+export const expectedRevision = z.string().regex(/^[0-9a-f]{64}$/).optional()
+  .describe('传入同一查询返回的 revision，结果变化时终止翻页');
+
+export function inventoryRevision(data: unknown[], expected: string | undefined, message: string) {
+  const revision = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+  if (expected && expected !== revision) throw new Error(message);
+  return revision;
+}
+
 export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {
