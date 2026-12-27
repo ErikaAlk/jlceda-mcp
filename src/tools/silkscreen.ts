@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
 import { checkedPcbCommand } from './pcb-target.js';
+import { occupiedZones } from './assembly.js';
 
 type GerberOptions = { documentUuid?: string; padClearance: number; edgeClearance?: number; drillClearance?: number };
 
@@ -59,6 +60,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
   server.tool('pcb_review_pin_labels', '只读核对一个接口的逐脚丝印，查找缺失、网络不符、靠近相邻焊盘和文字冲突', {
     documentUuid, padClearance,
     designator: z.string().trim().min(1).describe('接口位号'),
+    occupiedZones,
     layer: z.union([z.literal(3), z.literal(4)]).describe('丝印层，3 顶面，4 底面'),
     maxDistance: z.number().finite().nonnegative().describe('文字外框到对应焊盘外框的最大距离 (mil)'),
     labels: z.array(z.object({

@@ -212,6 +212,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 用 `pcb_review_pin_labels` 逐脚核对接口文字。先从原理图确认网络和插接方向，再按实际间距填写检查范围。例如核对 J1 的第 1 脚可传入 `{"designator":"J1","layer":3,"maxDistance":80,"padClearance":5,"labels":[{"padNumber":"1","text":"GND","expectedNet":"GND"}]}`。图层 3 为顶面，4 为底面，距离按外框计算，单位为 mil。示例间距仅用于演示。
 
+复用接线检查的 `occupiedZones`，按观察面传入已安装的端子、插头和线束投影，尺寸与偏移使用毫米。逐脚查看 `matches[].blockedBy`，按实际插线状态确认极性和功能标注仍然可读。
+
 工具按完整文字匹配，区分大小写。`reviewCount` 统计需要复核的标注，`nearby` 列出同一元件上更近或等距的焊盘。`uncheckedPads` 列出检查清单未涉及的焊盘，核对是否遗漏必要信息。组名、引线标注、封装图形和实际插接方向需另行核对。
 
 给 `pcb_review_silkscreen` 传入 `requiredTexts` 可以在精简前后核对必要信息。例如 `[{"text":"REV A"},{"text":"GND","layer":3,"count":2}]` 表示两面合计一条 REV A，顶面两条 GND。按完整文字区分大小写，结果包含实际数量、图元、冲突和复核原因。匹配的必要文字从可精简参数中排除。清单仅用于本次检查，不会锁定图元。
