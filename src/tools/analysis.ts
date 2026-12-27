@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
-import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
+import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -89,26 +89,41 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
-      view: z.enum(['bom', 'picking', 'uncovered']).default('bom').describe('picking 按库位备料，uncovered 列出原料号与候选均未覆盖的需求'),
+      view: z.enum(['bom', 'picking', 'uncovered', 'designators']).default('bom')
+        .describe('picking 按库位备料，uncovered 列出未覆盖需求，designators 按位号查取料位置和数量'),
       expectedRevision,
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
       if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
-      const groups = new Map<string, { available: number; specs: Demand[]; missing: number[] }>();
+      type Spec = Demand & { footprintUuid: string; manufacturer: string; deviceName: string };
+      const groups = new Map<string, { available: number; specs: Spec[]; missing: number[] }>();
       const demands: Demand[] = [];
       const unchecked = [];
       let excluded = 0;
+      const seen = new Set<string>();
+      const included = [];
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
+        if (!designator) throw new Error('待装配元件位号为空，请补齐位号后再备料');
+        const key = designator.toUpperCase();
+        if (seen.has(key)) throw new Error(`待装配元件位号重复：${designator}，请核对后再备料`);
+        seen.add(key);
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
-        const available = lookup(p.Supplier, part);
-        const spec = { designator, footprint: p.FootprintName, value: p.Value,
+        const spec = { designator, footprint: p.FootprintName, footprintUuid: p.Footprint,
+          manufacturer: p.Manufacturer, deviceName: p.DeviceName, value: p.Value,
           comment: p.Name, mpn: p['Manufacturer Part'] };
+        included.push({ spec, part, supplier: p.Supplier, available: lookup(p.Supplier, part) });
+      }
+      const conflicts = corePath ? await checkStockCodes(corePath, stock, included
+        .filter(row => row.available !== undefined).map(({ spec, part }) => ({ ...spec, code: part }))) : undefined;
+      for (const { spec, part, supplier, available: recorded } of included) {
+        const stockConflicts = conflicts?.get(spec.designator);
+        const available = stockConflicts ? undefined : recorded;
         if (available === undefined) {
-          unchecked.push({ ...spec, part, supplier: p.Supplier, manufacturer: p.Manufacturer,
-            name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
+          unchecked.push({ ...spec, part, supplier, stockConflicts,
+            name: spec.mpn || spec.deviceName || spec.comment, index: demands.length });
           demands.push({ ...spec, required: args.boards });
           continue;
         }
@@ -146,10 +161,18 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => row.shortage === 0),
       ];
-      const revision = inventoryRevision([args.boards, excluded, rows, !!suggestions], args.expectedRevision,
+      const revision = inventoryRevision([args.boards, excluded, rows, checked.map(row => groups.get(row.part)!.specs), !!suggestions], args.expectedRevision,
         '备料结果已变化，请从第一页重新查询，并核对工程、库存及板数');
+      const required = (parts.length - excluded) * args.boards;
+      const confirmedPickQuantity = checked.reduce((total, row) =>
+        total + row.picks.reduce((n, pick) => n + pick.quantity, 0), 0);
+      const reviewPickQuantity = suggestions?.suggestedQuantity ?? 0;
+      const uncoveredQuantity = required - confirmedPickQuantity - reviewPickQuantity;
+      if (uncoveredQuantity < 0) throw new Error('库存分配超过整单需求，请检查备料结果');
       const summary = { ...meta, revision, boards: args.boards, excluded,
-        required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
+        stockConflicts: conflicts && Object.fromEntries(conflicts),
+        required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
+        uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
@@ -167,7 +190,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
             const required = afterCandidates(index);
             const picked = Math.min(available, required);
             available -= picked;
-            return required > picked ? [{ designator: demands[index].designator, quantity: required - picked }] : [];
+            const { designator, mpn, footprint, value, comment } = demands[index];
+            return required > picked ? [{ designator, mpn, footprint, value, comment, quantity: required - picked }] : [];
           });
           const quantity = targets.reduce((sum, target) => sum + target.quantity, 0);
           return quantity ? [{ part: row.part, designators: targets.map(t => t.designator), targets, quantity, confirmed: true }] : [];
@@ -186,8 +210,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         }
         const uncovered = [...gaps, ...pending.values()].sort((a, b) =>
           Number(b.confirmed) - Number(a.confirmed) || b.quantity - a.quantity);
-        return result(uncovered, args, { ...summary, view: args.view, candidatesChecked: !!suggestions,
-          uncoveredQuantity: uncovered.reduce((n, row) => n + row.quantity, 0) });
+        if (uncovered.reduce((n, row) => n + row.quantity, 0) !== uncoveredQuantity) {
+          throw new Error('未覆盖明细数量与整单需求不符');
+        }
+        return result(uncovered, args, { ...summary, view: args.view });
       }
       const confirmed = checked.flatMap(row => {
         const group = groups.get(row.part)!;
@@ -223,9 +249,38 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const picking = [...confirmed, ...pending].sort((a, b) =>
         Number(!a.location) - Number(!b.location) || order(a.location, b.location)
         || Number(a.needsReview) - Number(b.needsReview) || order(a.part, b.part));
-      return result(picking, args, { ...summary, view: args.view,
-        confirmedPickQuantity: confirmed.reduce((sum, row) => sum + row.quantity, 0),
-        reviewPickQuantity: pending.reduce((sum, row) => sum + row.quantity, 0) });
+      if (confirmed.reduce((n, row) => n + row.quantity, 0) !== confirmedPickQuantity ||
+          pending.reduce((n, row) => n + row.quantity, 0) !== reviewPickQuantity) {
+        throw new Error('取料明细数量与整单需求不符');
+      }
+      if (args.view === 'designators') {
+        type Batch = { location: string; part: string; mpn: string; quantity: number; needsReview: boolean; review?: string[] };
+        const allocations = new Map<string, Batch[]>();
+        for (const batch of picking) {
+          for (const target of batch.targets) {
+            const { location, part, mpn, needsReview } = batch;
+            if (!allocations.has(target.designator)) allocations.set(target.designator, []);
+            allocations.get(target.designator)!.push({ location, part, mpn, needsReview, quantity: target.quantity,
+              review: 'review' in target ? target.review : undefined });
+          }
+        }
+        const byDesignator = [...groups].flatMap(([part, group]) => group.specs.map(spec => ({ part, ...spec })));
+        for (const { part, index, name, supplier, ...spec } of unchecked) byDesignator.push({ part, ...spec, required: args.boards });
+        const placements = byDesignator.map(({ designator, required, ...spec }) => {
+          const batches = allocations.get(designator) ?? [];
+          let confirmed = 0, pending = 0;
+          for (const batch of batches) {
+            if (batch.needsReview) pending += batch.quantity;
+            else confirmed += batch.quantity;
+          }
+          const uncovered = required - confirmed - pending;
+          if (uncovered < 0) throw new Error(`位号 ${designator} 取料数量超过需求`);
+          return { designator, ...spec, required, confirmed, pending, uncovered, batches };
+        }).sort((a, b) => order(a.designator, b.designator));
+        return result(args.issuesOnly ? placements.filter(row => row.confirmed < row.required) : placements,
+          args, { ...summary, view: args.view });
+      }
+      return result(picking, args, { ...summary, view: args.view });
     });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),

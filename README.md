@@ -116,6 +116,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 配置 `corePath` 后，`inventory_search` 和 `inventory_devices` 可按标称值筛选。例如 `{"nominal":{"cls":"C","value":1e-7}}` 查找 100 nF（0.1 µF）的电容。R、C、L、XTAL 依次使用欧姆、法拉、亨利、赫兹。工具按 12 位有效数字比较，跳过需要猜测单位的库存。可叠加封装关键词、数量及额定参数限制。
 
+配置 `corePath` 后，`inventory_bom` 也会检查原料号库存与工程规格的已知冲突。同一料号有在库批次的标称值、颜色或额定参数不符合需求时，该位号转入待核对清单。查看 `stockConflicts` 中的位号与原因。参数缺失、封装和引脚仍需单独确认。
+
 配置 `corePath` 后，`device_search` 还会在本机比对缺少立创料号的库存。类别、厂家型号和封装匹配且没有已知规格冲突时，`modelCandidate.batches` 列出待核对批次。已确认数量相同时优先显示有候选的器件。候选数量不计入 `inventory`，同一库存批次可能匹配多个器件，选用前请核对品牌、封装、参数和引脚。
 
 库存型号匹配会结合商城品名检查额定参数。器件搜索和 BOM 匹配都会排除晶振负载电容或 LED 颜色与需求冲突的候选。
@@ -130,6 +132,12 @@ jlc-bridge/build/jlc-bridge.eext
 
 #### 按库位备料与核对缺口
 
+排除不装件后，所有待装配元件都需要非空、唯一的位号。位号按大小写无关的方式比较，重复时工具会指出需要核对的位号。
+
+手工装配时调用 `inventory_bom` 并传入 `{"boards":5,"view":"designators"}`，按位号自然排序查看型号、封装、标称值和取料位置。每行列出原料号可取数量 `confirmed`、待核对数量 `pending`、未覆盖数量 `uncovered` 和对应批次 `batches`。加上 `issuesOnly: true` 只看原料号未配齐的位号。
+
+`inventory_bom` 每页均返回整单数量。原料号可取件数 `confirmedPickQuantity`、待核对候选件数 `reviewPickQuantity` 和未覆盖件数 `uncoveredQuantity` 相加等于需求 `required`。候选尚未确认，不能直接计入可取数量。`candidatesChecked: false` 表示未进行候选匹配。
+
 按库位备料时调用 `inventory_bom`，例如 `{"boards":5,"view":"picking"}`。清单按库位自然排序，未填写库位的批次排在末尾。原料号批次列出适用位号，`confirmedPickQuantity` 是整单实际可取的原料号数量。标记为 `needsReview: true` 的候选按批次合计，`targets` 逐项列出位号、数量和核对事项，`reviewPickQuantity` 单独统计候选总数。缺料详情使用默认 BOM 视图查询。
 
 每个取料批次的 `targets` 都注明各位号应取数量。原料号分配会扣除已经列为候选的位号需求，跨批次分配也不会重复计算。
@@ -137,6 +145,9 @@ jlc-bridge/build/jlc-bridge.eext
 调用 `inventory_bom` 并传入 `{"view":"uncovered"}`，可查看扣除原料号和待核对候选后仍未覆盖的需求。`confirmed: true` 表示原料号有库存记录但数量不足，`false` 表示还需要核对库存记录。后者按相同供应商、厂家、料号、型号、名称、备注、标称值和封装合并。`uncoveredQuantity` 统计整单未覆盖件数。`candidatesChecked: false` 表示未启用候选匹配。
 
 未覆盖清单的 `targets` 只列出仍有缺口的位号和数量。把两个视图中同一位号的原料号数量、候选数量、未覆盖数量相加，即可核对该位号的总需求。
+
+确认原料号不足时，`targets` 按位号列出工程中的型号、封装、标称值和备注，便于核对采购规格。更改这些规格后需重新查询整单。
+位号视图还会列出厂家、器件名称和封装标识。备料版本会跟随这些字段变化，同名封装可通过 `footprintUuid` 区分。
 
 #### 翻页与切换视图
 
