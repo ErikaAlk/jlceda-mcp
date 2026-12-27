@@ -19,15 +19,19 @@ const item = z.object({
   current: z.number().nullable(), dielectric: z.string(), color: z.string(),
 });
 export type Stock = z.infer<typeof item>;
+export function lcscCode(input: string) {
+  const code = input.trim();
+  return /^[CcＣｃ][0-9０-９]{3,}$/.test(code) ? code.normalize('NFKC').toUpperCase() : '';
+}
 export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {
-    const code = row.lcsc.trim().toUpperCase();
-    if (/^C\d+$/.test(code)) quantities.set(code, (quantities.get(code) ?? 0) + row.qty);
+    const code = lcscCode(row.lcsc);
+    if (code) quantities.set(code, (quantities.get(code) ?? 0) + row.qty);
   }
   return (supplier: string, part: string) => {
     if (!/^(LCSC|立创商城)$/i.test(supplier.trim())) return undefined;
-    return quantities.get(part.trim().toUpperCase());
+    return quantities.get(lcscCode(part));
   };
 }
 export const inventoryConfigured = () => existsSync(file);

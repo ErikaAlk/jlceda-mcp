@@ -17,10 +17,10 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     { keyword: name, minQuantity: z.number().int().nonnegative().default(1),
       limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().nonnegative().default(0) },
     async ({ keyword, minQuantity, limit, offset }) => {
-      const terms = keyword.toLowerCase().split(/\s+/);
+      const terms = keyword.normalize('NFKC').toLowerCase().split(/\s+/);
       const matches = (await readInventory()).filter(row => {
         const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
-          row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').toLowerCase();
+          row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').normalize('NFKC').toLowerCase();
         return row.qty >= minQuantity && terms.every(term => text.includes(term));
       }).sort((a, b) => b.qty - a.qty);
       return { content: [{ type: 'text', text: JSON.stringify({

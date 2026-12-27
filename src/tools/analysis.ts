@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
+import { inventoryConfigured, lcscCode, readInventory, stockByCode } from '../inventory.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -73,7 +73,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       let excluded = 0;
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
-        const part = p['Supplier Part'].toUpperCase();
+        const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
         const available = lookup(p.Supplier, part);
         if (available === undefined) {
           unchecked.push({ designator, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name,
