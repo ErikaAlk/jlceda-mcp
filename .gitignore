@@ -1,5 +1,6 @@
 node_modules/
 .project/
+__pycache__/
 dist/
 *.tsbuildinfo
 .env

@@ -16,6 +16,8 @@
 
 复查 `unresolved`、全板文字外框与 DRC。制造前逐面叠看丝印、阻焊开窗、焊盘和板框，检查封装线、极性图形和标志，确保没有覆盖焊盘、开窗或跨过槽孔。再单独查看丝印层，检查裁切和可读性，确认装配后关键提示可见。仅有文字检查结果时，图形丝印和制造层仍待核验。
 
+制造层检查使用 `pcb_review_gerber`。指定 `documentUuid` 并沿用相同的 `padClearance`（mil）。按输出的毫米坐标在 Gerber 查看器中检查问题区域，确认两面的空层符合设计预期，再与最终提交生产的文件逐面比对。工具安装与结果说明见[制造文件核对](../README.md#核对制造文件)。
+
 ## 采集与比较
 
 安装依赖并运行 npm run build，重启 MCP 服务。服务通过 [EEcircuit Engine](https://github.com/eelab-dev/EEcircuit-engine) 在本机独立线程执行 [ngspice](https://ngspice.sourceforge.io/docs.html)。无需另外启动仿真软件。仅使用结构化输入。

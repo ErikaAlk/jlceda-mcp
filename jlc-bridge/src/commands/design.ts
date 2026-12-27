@@ -2,6 +2,7 @@ import { delay, edaApi } from '../eda';
 import { getPads } from './pcb-state';
 import { moveComponent, routeTrack } from './pcb-edit';
 import { getNetlist } from './schematic';
+import { encodeBase64FromArrayBuffer } from './util';
 
 type Params = Record<string, any>;
 type Point = { x: number; y: number };
@@ -214,6 +215,15 @@ async function routePads(p: Params) {
 }
 
 export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
+  gerber_layers: async p => {
+    if (typeof p.guard !== 'function') throw new Error('请指定检查制造层的目标 PCB');
+    await p.guard();
+    const file: File = requireValue(await edaApi().pcb_ManufactureData.getGerberFile('Board', false), '无法生成 Gerber 文件');
+    if (!file.size || file.size > 16 * 1024 * 1024) throw new Error('Gerber 压缩包为空或超过 16 MiB');
+    const base64 = encodeBase64FromArrayBuffer(await file.arrayBuffer());
+    await p.guard();
+    return { size: file.size, base64 };
+  },
   design_context: context,
   design_new_board: newBoard,
   design_save: async p => {
