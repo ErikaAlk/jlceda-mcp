@@ -393,6 +393,16 @@ export async function createVia(params: {
   if (params.drill !== undefined && params.drill !== holeDiameter) throw new Error('两处钻孔直径不一致');
   if (holeDiameter === undefined || !Number.isFinite(holeDiameter) || holeDiameter <= 0) throw new Error('钻孔直径必须是正数');
   if (diameter === undefined || !Number.isFinite(diameter) || diameter <= holeDiameter) throw new Error('过孔外径必须大于钻孔直径');
+  // 4.1.140 按 0.1 mil 保存半径，写入前检查直径能否精确表示。
+  for (const [label, value] of [['钻孔直径', holeDiameter], ['过孔外径', diameter]] as const) {
+    const steps = value * 5;
+    if (!Number.isSafeInteger(Math.round(steps))) throw new Error(`${label}超出数值范围`);
+    if (Math.round(steps) > 0 && Math.abs(steps - Math.round(steps)) < 1e-9) continue;
+    const choices = [Math.floor(steps) / 5, Math.ceil(steps) / 5]
+      .filter(d => label === '钻孔直径' ? d > 0 && d < diameter : d > holeDiameter);
+    const hint = choices.length ? `，相邻可选值为 ${choices.join(' 或 ')} mil` : '，请同时调整钻孔直径和外径';
+    throw new Error(`${label}必须是 0.2 mil 的整数倍${hint}`);
+  }
   if (viaType !== undefined && ![0, 1, 2].includes(viaType)) throw new Error('过孔类型无效');
   if (typeof primitiveLock !== 'boolean') throw new Error('过孔锁定状态必须是布尔值');
 

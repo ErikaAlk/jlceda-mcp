@@ -16,8 +16,8 @@ export function registerRoutingTools(server: any, bridge: BridgeLink) {
     net: z.string().trim().min(1).describe('网络名称'),
     x: z.number().finite().describe('X 坐标 (mil)'),
     y: z.number().finite().describe('Y 坐标 (mil)'),
-    drill: z.number().finite().positive().describe('钻孔直径 (mil)'),
-    diameter: z.number().finite().positive().describe('过孔外径 (mil)，必须大于钻孔直径'),
+    drill: z.number().finite().positive().describe('钻孔直径 (mil)，按 0.2 mil 递增'),
+    diameter: z.number().finite().positive().describe('过孔外径 (mil)，按 0.2 mil 递增且必须大于钻孔直径'),
   }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'create_via_verified', params));
 
   server.tool('pcb_delete_tracks', '删除走线', {
