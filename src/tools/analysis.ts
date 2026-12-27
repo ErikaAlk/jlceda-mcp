@@ -89,7 +89,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
-      view: z.enum(['bom', 'picking']).default('bom').describe('picking 按库位列出原料号取料批次和待核对候选'),
+      view: z.enum(['bom', 'picking', 'uncovered']).default('bom').describe('picking 按库位备料，uncovered 列出原料号与候选均未覆盖的需求'),
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
       if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
@@ -106,7 +106,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         const spec = { designator, footprint: p.FootprintName, value: p.Value,
           comment: p.Name, mpn: p['Manufacturer Part'] };
         if (available === undefined) {
-          unchecked.push({ ...spec, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
+          unchecked.push({ ...spec, part, supplier: p.Supplier, manufacturer: p.Manufacturer,
+            name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
           demands.push({ ...spec, required: args.boards });
           continue;
         }
@@ -150,6 +151,27 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
       if (args.view === 'bom') return result(rows, args, summary);
+      if (args.view === 'uncovered') {
+        const gaps = checked.flatMap(row => {
+          const quantity = row.shortage - (row.suggestions?.reduce((n, c) => n + c.quantity, 0) ?? 0);
+          return quantity ? [{ part: row.part, designators: row.designators, quantity, confirmed: true }] : [];
+        });
+        type Pending = Omit<typeof unchecked[number], 'index' | 'designator'>;
+        const pending = new Map<string, Pending & { designators: string[]; quantity: number; confirmed: boolean }>();
+        for (const { index, designator, ...info } of unchecked) {
+          const quantity = args.boards - (suggestions?.byRow.get(index)?.reduce((n, c) => n + c.quantity, 0) ?? 0);
+          if (!quantity) continue;
+          const key = info.part || info.mpn || info.value || info.name ? JSON.stringify(info) : String(index);
+          if (!pending.has(key)) pending.set(key, { ...info, designators: [], quantity: 0, confirmed: false });
+          const group = pending.get(key)!;
+          group.designators.push(designator);
+          group.quantity += quantity;
+        }
+        const uncovered = [...gaps, ...pending.values()].sort((a, b) =>
+          Number(b.confirmed) - Number(a.confirmed) || b.quantity - a.quantity);
+        return result(uncovered, args, { ...summary, view: args.view, candidatesChecked: !!suggestions,
+          uncoveredQuantity: uncovered.reduce((n, row) => n + row.quantity, 0) });
+      }
       const confirmed = checked.flatMap(row => {
         const group = groups.get(row.part)!;
         const remaining = group.specs.map((spec, index) => {
