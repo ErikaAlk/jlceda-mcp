@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
@@ -90,6 +91,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
     { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
       view: z.enum(['bom', 'picking', 'uncovered']).default('bom').describe('picking 按库位备料，uncovered 列出原料号与候选均未覆盖的需求'),
+      expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).optional().describe('传入前一页或其他视图的 revision，备料结果变化时终止查询'),
       issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
     async args => {
       if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
@@ -143,14 +145,18 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         ...unchecked.map(({ designator, index, ...info }) => ({ ...info, designators: [designator],
           suggestions: suggestions?.byRow.get(index),
           required: args.boards, available: null, shortage: null })),
-        ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
+        ...checked.filter(row => row.shortage === 0),
       ];
-      const summary = { ...meta, boards: args.boards, excluded,
+      const revision = createHash('sha256').update(JSON.stringify([args.boards, excluded, rows, !!suggestions])).digest('hex');
+      if (args.expectedRevision && args.expectedRevision !== revision) {
+        throw new Error('备料结果已变化，请从第一页重新查询，并核对工程、库存及板数');
+      }
+      const summary = { ...meta, revision, boards: args.boards, excluded,
         required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
-      if (args.view === 'bom') return result(rows, args, summary);
+      if (args.view === 'bom') return result(args.issuesOnly ? rows.filter(row => row.shortage !== 0) : rows, args, summary);
       type Allocation = { designator: string; quantity: number };
       const afterCandidates = (index?: number) => {
         const candidates = index === undefined ? undefined : suggestions?.byRow.get(index);
