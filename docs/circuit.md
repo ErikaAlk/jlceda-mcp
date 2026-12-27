@@ -68,6 +68,8 @@
 
 制造层检查使用 `pcb_review_gerber`。指定 `documentUuid`，沿用相同的 `padClearance`，按工艺设置板边间距 `edgeClearance` 和贯穿钻孔间距 `drillClearance`（均为 mil）。若尚无间距要求，传入 0 筛查接触、覆盖和越界，工艺间距仍待确认。查看 `unchecked` 和两面的 `reviewRequired`，核对闭合内切口、金属化孔和非金属化安装孔。按输出的毫米坐标在 Gerber 查看器中检查问题区域，确认空层、孔层和孔数符合设计预期，再与最终提交生产的文件逐面比对。工具安装与结果说明见[制造文件核对](../README.md#核对制造文件)。
 
+按板厂资料填写 `maskBridge`（mil），逐面复核独立开窗最近间距与 `sharedOpenings` 指出的共用开窗。未知门限时可传入 0 读取最近距离，保留工艺待确认项。手焊密脚器件和端子时特别检查相邻引脚之间的阻焊桥，连续铜区上的多个焊盘另查。
+
 ## 采集与比较
 
 安装依赖并运行 npm run build，重启 MCP 服务。服务通过 [EEcircuit Engine](https://github.com/eelab-dev/EEcircuit-engine) 在本机独立线程执行 [ngspice](https://ngspice.sourceforge.io/docs.html)。无需另外启动仿真软件。仅使用结构化输入。
