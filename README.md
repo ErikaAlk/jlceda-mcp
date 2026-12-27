@@ -353,7 +353,7 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 | 布线 | `pcb_route_track` `pcb_create_via` `pcb_delete_tracks` `pcb_delete_via` |
 | 铜箔 | `pcb_create_copper_pour` `pcb_create_keepout` `pcb_delete_pour` `pcb_delete_keepout` |
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
-| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
+| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_review_wire_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
 | 检查 | `pcb_run_drc` `sch_run_drc` `pcb_verify_nets` `pcb_route_stats` [`pcb_review_gerber`](#核对制造文件) |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
