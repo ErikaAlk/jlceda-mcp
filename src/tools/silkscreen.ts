@@ -29,6 +29,21 @@ async function reviewGerber(data: Buffer, { padClearance, edgeClearance, drillCl
   return JSON.parse(stdout);
 }
 
+function checkLabels(bridge: BridgeLink, action: 'review_pin_labels' | 'review_wire_labels', params: Record<string, unknown>) {
+  const labels = z.array(z.object({ padId: z.string().optional(), padNumber: z.string().optional(), text: z.string() })).parse(params.labels);
+  const zones = occupiedZones.parse(params.occupiedZones);
+  return checkedPcbCommand(bridge, action, params, data => {
+    const match = z.object({ otherNearby: z.array(z.unknown()), blockedBy: z.array(z.unknown()), conflicts: z.array(z.unknown()) });
+    const row = z.object({ padId: z.string(), padNumber: z.string().optional(), text: z.string(), matches: match.array() });
+    const report = z.object({ rows: row.array().length(labels.length), uncheckedPads: z.array(z.unknown()),
+      occupied: z.array(z.unknown()).length(zones?.length ?? 0) }).safeParse(data);
+    if (!report.success || report.data.rows.some((result, i) => result.text !== labels[i].text ||
+      (action === 'review_pin_labels' ? result.padNumber !== labels[i].padNumber : result.padId !== labels[i].padId))) {
+      throw new Error('丝印结果缺少焊盘对应关系、相邻焊盘或遮挡信息，请更新 JLC MCP 扩展后重新检查');
+    }
+  });
+}
+
 export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
   const padClearance = z.number().finite().nonnegative().default(0.5).describe('文字与焊盘外框最小间距 (mil)，请按工艺要求填写');
   const documentUuid = z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB');
@@ -69,7 +84,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
       padNumber: z.string().trim().min(1), text: z.string().trim().min(1).describe('预期完整文字，区分大小写'),
       expectedNet: z.string().trim().min(1).optional().describe('原理图确认的网络名称'),
     })).min(1).max(100),
-  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'review_pin_labels', params));
+  }, (params: Record<string, unknown>) => checkLabels(bridge, 'review_pin_labels', params));
   server.tool('pcb_review_wire_labels', '按独立接线焊盘的图元编号核对网络、丝印位置和冲突', {
     documentUuid: z.string().trim().min(1), padClearance,
     layer: z.union([z.literal(3), z.literal(4)]).describe('丝印层，3 顶面，4 底面'),
@@ -78,7 +93,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
       padId: z.string().trim().min(1).describe('独立焊盘的 primitiveId'),
       text: z.string().trim().min(1), expectedNet: z.string().trim().min(1),
     })).min(1).max(100),
-  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'review_wire_labels', params));
+  }, (params: Record<string, unknown>) => checkLabels(bridge, 'review_wire_labels', params));
   server.tool('pcb_move_silkscreen', '移动可见丝印文字并检查焊盘间距', {
     padClearance,
     documentUuid, primitiveId: z.string().trim().min(1).describe('丝印图元 ID'),
