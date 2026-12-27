@@ -290,6 +290,19 @@ export async function routeTrack(params: {
   if (points.length < 2) throw new Error('points 至少要两个点');
 
   const width = params.width ?? 10;
+  if (!Number.isFinite(width) || width <= 0) throw new Error('线宽必须是正数');
+  if (!points.every(point => Number.isFinite(point?.x) && Number.isFinite(point?.y))) {
+    throw new Error('走线坐标必须是有限数字');
+  }
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].x === points[i - 1].x && points[i].y === points[i - 1].y) {
+      throw new Error(`第 ${i} 段走线端点重合`);
+    }
+  }
+  const layers: IPCB_LayerItem[] = await api.pcb_Layer.getAllLayers();
+  if (!layers.some(layer => layer.id === params.layer && layer.type === 'SIGNAL' && layer.layerStatus !== 0 && !layer.locked)) {
+    throw new Error('请选择当前 PCB 已启用且未锁定的信号层');
+  }
   const created: string[] = [];
   const failed: Array<{ index: number; error: string }> = [];
 
