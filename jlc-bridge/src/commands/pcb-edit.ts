@@ -399,10 +399,11 @@ export async function createVia(params: {
     if (!Number.isSafeInteger(Math.round(steps))) throw new Error(`${label}超出数值范围`);
     if (Math.round(steps) > 0 && Math.abs(steps - Math.round(steps)) < 1e-9) continue;
     const choices = [Math.floor(steps) / 5, Math.ceil(steps) / 5]
-      .filter(d => label === '钻孔直径' ? d > 0 && d < diameter : d > holeDiameter);
+      .filter(d => label === '钻孔直径' ? d > 0 && d * 5 < Math.round(diameter * 5) : d * 5 > Math.round(holeDiameter * 5));
     const hint = choices.length ? `，相邻可选值为 ${choices.join(' 或 ')} mil` : '，请同时调整钻孔直径和外径';
     throw new Error(`${label}必须是 0.2 mil 的整数倍${hint}`);
   }
+  if (Math.round(diameter * 5) <= Math.round(holeDiameter * 5)) throw new Error('过孔外径与钻孔直径至少相差 0.2 mil');
   if (viaType !== undefined && ![0, 1, 2].includes(viaType)) throw new Error('过孔类型无效');
   if (typeof primitiveLock !== 'boolean') throw new Error('过孔锁定状态必须是布尔值');
 
