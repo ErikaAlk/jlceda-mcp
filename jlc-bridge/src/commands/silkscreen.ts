@@ -12,10 +12,6 @@ const SILKSCREEN_LAYERS = new Set<number>([3, 4]);
  * - 文本 IPCB_PrimitiveString：直接放在板上的文字。pcb_PrimitiveString.getAll() 只给这种（pcb.js 里按 !getParent() 过滤了）。
  * - 属性 IPCB_PrimitiveAttribute：挂在元件上的文字，位号、值都是这种，由 pcb_PrimitiveAttribute.getAll() 给出。
  */
-type SilkPrimitive =
-  | { kind: 'string'; row: IPCB_PrimitiveString }
-  | { kind: 'attribute'; row: IPCB_PrimitiveAttribute };
-
 /** 丝印图元，属性多带所属元件的位号 */
 type SilkRow =
   | { kind: 'string'; row: IPCB_PrimitiveString }
@@ -291,28 +287,17 @@ async function writeMove(row: IPCB_PrimitiveString | IPCB_PrimitiveAttribute, mo
   // getAll 给的对象本来就是异步模式；同步模式下 setState_* 会自己调 done()，同样不 await
   row.toAsync();
   await row.reset();
+  if (row.getState_PrimitiveLock()) throw new Error('丝印已锁定');
+  if (!SILKSCREEN_LAYERS.has(row.getState_Layer())) throw new Error('目标不在丝印层');
   row.setState_X(move.x);
   row.setState_Y(move.y);
   if (move.rotation !== undefined) row.setState_Rotation(move.rotation);
   await row.done();
 }
 
-/**
- * 按图元 ID 找丝印图元，文本和元件属性都找。
- * 不用 pcb_PrimitiveAttribute.get()：api.js 里它按单个 ID 查不到时返回空数组（类型声明写的是 undefined）。
- */
-async function findSilkPrimitive(primitiveId: string): Promise<SilkPrimitive> {
-  const api = edaApi();
-  if (!api?.pcb_PrimitiveString?.getAll || !api?.pcb_PrimitiveAttribute?.getAll) {
-    throw new Error('这版 嘉立创EDA 不支持文本或元件属性查询，找不到要挪的丝印');
-  }
-  const attributes: IPCB_PrimitiveAttribute[] = await api.pcb_PrimitiveAttribute.getAll();
-  const attribute = attributes.find((row) => row.getState_PrimitiveId() === primitiveId);
-  if (attribute) return { kind: 'attribute', row: attribute };
-  const strings: IPCB_PrimitiveString[] = await api.pcb_PrimitiveString.getAll();
-  const text = strings.find((row) => row.getState_PrimitiveId() === primitiveId);
-  if (text) return { kind: 'string', row: text };
-  throw new Error(`找不到图元 ${primitiveId}：它既不是文本，也不是元件属性`);
+function checkPads(box: Box, layer: number, pads: Obstacle[]) {
+  const pad = pads.find(pad => padOnSide(pad, layer) && boxIntersects(box, pad.box, 0.5));
+  if (pad) throw new Error(`丝印与焊盘 ${pad.primitiveId} 的间距不足`);
 }
 
 /** 挪一条丝印。primitiveId 可以是文本，也可以是元件属性（位号等） */
@@ -334,9 +319,16 @@ export async function moveSilkscreen(params: {
   const move: SilkMove = { x: Number(params.x), y: Number(params.y) };
   if (params.rotation !== undefined) move.rotation = Number(params.rotation);
 
-  const { kind, row } = await findSilkPrimitive(primitiveId);
-  await writeMove(row, move);
-  return { primitiveId, kind, ...move };
+  const silk = (await collectSilkscreenRows()).find(s => s.row.getState_PrimitiveId() === primitiveId);
+  if (!silk) throw new Error(`找不到可见丝印 ${primitiveId}`);
+  const item = await buildSilkscreenItem(silk, new Set());
+  if (item.locked) throw new Error('丝印已锁定');
+  const { pads } = await collectAllObstacles();
+  checkPads(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation), item.layer, pads);
+  await writeMove(silk.row, move);
+  const bbox = await primitiveBox('移动后的丝印', primitiveId);
+  checkPads(bbox, item.layer, pads);
+  return { primitiveId, kind: silk.kind, ...move, bbox };
 }
 
 /** 自动避让结果里认图元用的字段，属性多给所属元件的位号 */
