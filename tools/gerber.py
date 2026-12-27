@@ -1,3 +1,4 @@
+from dataclasses import replace
 from io import BytesIO
 from itertools import groupby
 from pathlib import PurePosixPath
@@ -7,12 +8,38 @@ import sys
 import warnings
 
 from gerbonara import GerberFile
+from gerbonara.graphic_objects import Flash
+from gerbonara.graphic_primitives import Circle
 from gerbonara.utils import MM
 import shapely as geo
 
 
 # 按 Gerber 极性顺序还原曝光区域。圆弧离散时保留误差带。
 ERROR_MM = 0.0005
+
+
+def primitive_area(shape, suffix):
+    outline = shape.to_arc_poly().approximate_arcs(max_error=ERROR_MM).outline
+    polygon = geo.Polygon(outline)
+    if not polygon.is_valid or polygon.is_empty:
+        raise ValueError(f'{suffix} 层有无法核对的图形')
+    return polygon
+
+
+def object_area(obj, suffix):
+    if not isinstance(obj, Flash):
+        shape, = obj.to_primitives(MM)
+        return primitive_area(shape, suffix), 1
+    # 先在光圈内部扣除透明部分，避免光圈孔擦除同层已有图形。
+    area = geo.Polygon()
+    count = 0
+    for shape in replace(obj, polarity_dark=True).to_primitives(MM):
+        if isinstance(shape, Circle) and shape.r == 0:
+            continue
+        polygon = primitive_area(shape, suffix)
+        area = area.union(polygon) if shape.polarity_dark else area.difference(polygon)
+        count += 1
+    return area, count
 
 
 def layer(archive, suffix):
@@ -23,18 +50,14 @@ def layer(archive, suffix):
     with warnings.catch_warnings():
         warnings.simplefilter('error')
         gerber = GerberFile.from_string(data)
-    shapes = (p for obj in gerber.objects for p in obj.to_primitives(MM))
     area = geo.Polygon()
     count = 0
-    for dark, group in groupby(shapes, key=lambda p: p.polarity_dark):
+    for dark, group in groupby(gerber.objects, key=lambda obj: obj.polarity_dark):
         polygons = []
-        for shape in group:
-            outline = shape.to_arc_poly().approximate_arcs(max_error=ERROR_MM).outline
-            polygon = geo.Polygon(outline)
-            if not polygon.is_valid or polygon.is_empty:
-                raise ValueError(f'{suffix} 层有无法核对的图形')
+        for obj in group:
+            polygon, size = object_area(obj, suffix)
             polygons.append(polygon)
-            count += 1
+            count += size
         region = geo.union_all(polygons)
         area = area.union(region) if dark else area.difference(region)
     return area, count
