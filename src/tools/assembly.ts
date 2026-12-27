@@ -90,7 +90,8 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
       const holeOffsetMm = rowPitchMm ? Math.hypot(hole.offsetX, hole.offsetY) * 0.0254 : 0;
       const extra = 2 * (rowOffsetMm + holeOffsetMm);
       const clearanceMm = minFinishedHoleMm - pinDiameterMm - 2 * args.radialOffsetMm - extra;
-      if (clearanceMm <= 0 || clearanceMm < args.minClearanceMm) reasons.push('圆孔插装余量不足');
+      const epsilon = 8 * Number.EPSILON * Math.max(designHoleMm, requiredHoleMm + extra);
+      if (clearanceMm <= epsilon || args.minClearanceMm - clearanceMm > epsilon) reasons.push('圆孔插装余量不足');
       return { ...pad, designHoleMm, minFinishedHoleMm, clearanceMm, reasons,
         rowOffsetMm, holeOffsetMm, requiredHoleMm: requiredHoleMm + extra };
     });
