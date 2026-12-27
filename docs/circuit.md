@@ -34,6 +34,8 @@
 
 按连接器类别查询板端和线端物料时，检查 `uncodedPreview`，用 `inventory_search` 查全批次。缺少料号或器件绑定的现货单列待核实。相同针数仍需核对间距、触点类型、防反插结构和配合型号。
 
+按 `nextOffset` 翻页。逐批核对 `conflictingBatches` 中的型号和封装，核实前不计入可用量。`footprintNameMatches` 只检查名称，按器件图纸复核封装尺寸、脚数和方向。
+
 ### 核对整单用料
 
 用 `sch_get_bom` 核实装配范围和不装件。调用 `inventory_bom` 时把 `boards` 设为生产板数。整单核对原料号可取件数、待核对候选件数和未覆盖件数，三者合计应等于 `required`。用 `view: "picking"` 按库位和位号取料，候选单独复核。用 `view: "uncovered"` 区分原料号数量不足和库存记录待查。库存工具只读，不预留也不扣减数量。
