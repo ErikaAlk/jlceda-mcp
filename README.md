@@ -96,6 +96,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 远端登录账户需能通过 `runuser` 以指定的服务账户运行支持 JSON 的 SQLite 命令行。服务以只读模式查询库存管家的 `items` 表，在本机筛选。并发请求共享进行中的查询，后续请求重新读取库存。未配置时隐藏库存工具。Windows 客户端若过滤了 OpenSSH 需要的环境变量，在配置中加入 `"programData": "C:/ProgramData"`，路径按本机实际位置填写。
 
+#### 查询库存与匹配器件
+
 选料时先调用 `inventory_search`，例如 `{"keyword":"0603 10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
 
 `device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页，数量相同时保留原顺序。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录时 `inventory` 为 `null`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
@@ -120,6 +122,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 要从现有库存直接选型，调用 `inventory_devices`，例如 `{"keyword":"0603","minQuantity":5}`。它先按库存条件筛选，再合计同一料号各批次数量。仅将立创料号发给 EDA 检索，每次查询最多 5 个料号。每个料号检查前 50 条结果，列出料号一致且有符号和封装的器件。可把 `devices` 中的 `device` 传给 `device_get` 复核，再用于 `sch_place_device`。空列表表示未找到可用绑定，`uncodedBatches` 表示缺少有效料号的匹配批次数。
 
+#### 按库位备料与核对缺口
+
 按库位备料时调用 `inventory_bom`，例如 `{"boards":5,"view":"picking"}`。清单按库位自然排序，未填写库位的批次排在末尾。原料号批次列出适用位号，`confirmedPickQuantity` 是整单实际可取的原料号数量。标记为 `needsReview: true` 的候选按批次合计，`targets` 逐项列出位号、数量和核对事项，`reviewPickQuantity` 单独统计候选总数。缺料详情使用默认 BOM 视图查询。
 
 每个取料批次的 `targets` 都注明各位号应取数量。原料号分配会扣除已经列为候选的位号需求，跨批次分配也不会重复计算。
@@ -128,7 +132,9 @@ jlc-bridge/build/jlc-bridge.eext
 
 未覆盖清单的 `targets` 只列出仍有缺口的位号和数量。把两个视图中同一位号的原料号数量、候选数量、未覆盖数量相加，即可核对该位号的总需求。
 
-核对多页或多个备料视图时，把首次返回的 `revision` 作为后续请求的 `expectedRevision`。每次查询都会重新计算，板数或备料结果发生变化时会提示重新查询。切换视图、筛选问题行和翻页均可沿用同一个版本标识。
+#### 翻页与切换视图
+
+核对多页或多个备料视图时，把首次返回的 `revision` 作为后续请求的 `expectedRevision`。每次查询都会重新计算，板数或备料结果发生变化时会提示重新查询。切换 `view` 或修改 `issuesOnly` 时保留版本标识，将 `offset` 重置为 `0`，从新列表的第一行开始读取。
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
