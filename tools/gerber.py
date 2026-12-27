@@ -9,7 +9,8 @@ import sys
 import warnings
 
 from gerbonara import GerberFile
-from gerbonara.graphic_objects import Flash
+from gerbonara.apertures import CircleAperture, RectangleAperture
+from gerbonara.graphic_objects import Arc as ArcObject, Flash, Line
 from gerbonara.graphic_primitives import Arc, Circle
 from gerbonara.utils import MM
 import shapely as geo
@@ -35,6 +36,14 @@ def primitive_area(shape, suffix):
 
 
 def object_area(obj, suffix):
+    if isinstance(obj, (Line, ArcObject)):
+        aperture = obj.aperture
+        if isinstance(obj, Line) and isinstance(aperture, RectangleAperture) and not aperture.hole_dia:
+            line = obj.converted(MM)
+            ends = [primitive_area(aperture.flash(x, y, MM)[0], suffix) for x, y in (line.p1, line.p2)]
+            return geo.union_all(ends).convex_hull, 1
+        if not isinstance(aperture, CircleAperture) or aperture.hole_dia:
+            raise ValueError(f'{suffix} 层有无法核对的描线光圈 {type(aperture).__name__}')
     if not isinstance(obj, Flash):
         shape, = obj.to_primitives(MM)
         return primitive_area(shape, suffix), 1
