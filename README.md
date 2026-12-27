@@ -159,6 +159,10 @@ jlc-bridge/build/jlc-bridge.eext
 
 `pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
 
+用 `pcb_review_pin_labels` 逐脚核对接口文字。先从原理图确认网络和插接方向，再按实际间距填写检查范围。例如核对 J1 的第 1 脚可传入 `{"designator":"J1","layer":3,"maxDistance":80,"padClearance":5,"labels":[{"padNumber":"1","text":"GND","expectedNet":"GND"}]}`。图层 3 为顶面，4 为底面，距离按外框计算，单位为 mil。示例间距仅用于演示。
+
+工具按完整文字匹配，区分大小写。`reviewCount` 统计需要复核的标注，`nearby` 列出同一元件上更近或等距的焊盘。组名、引线标注、封装图形和实际插接方向需另行核对。
+
 `pcb_get_silkscreens` 传入 `includeConflicts: true` 可检查文字外框。顶面和底面文字分别检查，只避让同面的贴片焊盘，通孔焊盘两面都要避让。
 
 冲突检查始终使用整板的可见文字。只处理有冲突的丝印时，其他文字仍作为避让对象。
