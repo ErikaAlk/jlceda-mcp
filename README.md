@@ -154,6 +154,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 自动避让仅写入通过全部外框检查的位置。无法消除冲突时保留原位置。移动后按实际外框重新检查，`remainingConflicts` 统计仍有冲突的文字数量，`unresolved` 列出这些文字和受影响的图元。
 
+自动避让只移动元件位号。接口名、电压、极性和其他独立文字保留原位，需要时核实对应引脚后按 ID 手动调整。两个移动工具均支持指定 `documentUuid`，扩展模式需更新扩展包。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。

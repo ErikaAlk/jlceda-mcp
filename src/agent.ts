@@ -246,9 +246,9 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           rotation: { type: 'number', description: '旋转角度（可选）' },
         }, required: ['primitiveId', 'x', 'y'],
       },
-      execute: async (p) => bridge.command('move_silkscreen', p),
+      execute: async (p) => bridge.command('move_silkscreen_checked', p),
     },
-    simple('auto_silkscreen', 'auto_silkscreen', '自动排列所有丝印（避免重叠）'),
+    simple('auto_silkscreen', 'auto_silkscreen_checked', '自动避让有冲突的元件位号，保留接口和方向标注'),
 
     // --- 差分对 / 等长组 ---
     {

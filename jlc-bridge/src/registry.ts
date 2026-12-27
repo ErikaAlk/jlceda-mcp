@@ -142,6 +142,14 @@ const HANDLERS: Record<string, Handler> = {
   get_silkscreens: (p) => getSilkscreens(p),
   move_silkscreen: (p) => moveSilkscreen(p as any),
   auto_silkscreen: (p) => autoSilkscreen(p),
+  move_silkscreen_checked: p => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定移动丝印的目标 PCB');
+    return moveSilkscreen(p as any);
+  },
+  auto_silkscreen_checked: p => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定自动避让的目标 PCB');
+    return autoSilkscreen({ ...p, designatorsOnly: true });
+  },
 
   // 原理图 / 文档
   get_schematic_state: (p) => getSchematicState(p as any),

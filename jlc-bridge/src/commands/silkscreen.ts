@@ -283,7 +283,9 @@ export async function getSilkscreens(params?: SilkQuery): Promise<any> {
  * done() 发的是对象的全部字段，所以写之前先 reset() 读回画布现状，免得拿查询时的旧值
  * 盖掉用户这段时间里改过的内容（比如位号）；图元已经被删掉时 reset() 直接抛错。
  */
-async function writeMove(row: IPCB_PrimitiveString | IPCB_PrimitiveAttribute, move: SilkMove): Promise<void> {
+type Guard = () => Promise<unknown>;
+async function writeMove(row: IPCB_PrimitiveString | IPCB_PrimitiveAttribute, move: SilkMove, guard?: Guard): Promise<void> {
+  if (guard) await guard();
   // getAll 给的对象本来就是异步模式；同步模式下 setState_* 会自己调 done()，同样不 await
   row.toAsync();
   await row.reset();
@@ -292,7 +294,9 @@ async function writeMove(row: IPCB_PrimitiveString | IPCB_PrimitiveAttribute, mo
   row.setState_X(move.x);
   row.setState_Y(move.y);
   if (move.rotation !== undefined) row.setState_Rotation(move.rotation);
+  if (guard) await guard();
   await row.done();
+  if (guard) await guard();
 }
 
 function checkPads(box: Box, layer: number, pads: Obstacle[]) {
@@ -302,6 +306,7 @@ function checkPads(box: Box, layer: number, pads: Obstacle[]) {
 
 /** 挪一条丝印。primitiveId 可以是文本，也可以是元件属性（位号等） */
 export async function moveSilkscreen(params: {
+  guard?: Guard;
   primitiveId: string;
   x: number;
   y: number;
@@ -325,7 +330,7 @@ export async function moveSilkscreen(params: {
   if (item.locked) throw new Error('丝印已锁定');
   const { pads } = await collectAllObstacles();
   checkPads(candidateBox(item, move.x, move.y, move.rotation ?? item.rotation), item.layer, pads);
-  await writeMove(silk.row, move);
+  await writeMove(silk.row, move, params.guard);
   const bbox = await primitiveBox('移动后的丝印', primitiveId);
   checkPads(bbox, item.layer, pads);
   return { primitiveId, kind: silk.kind, ...move, bbox };
@@ -376,6 +381,8 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
 
 /** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
+  guard?: Guard;
+  designatorsOnly?: boolean;
   maxMoves?: number;
   step?: number;
   maxRadius?: number;
@@ -433,7 +440,8 @@ export async function autoSilkscreen(params?: {
   for (const item of sorted) {
     if (moved >= maxMoves) break;
     const primitiveId = String(item?.primitiveId || '');
-    if (!primitiveId || item?.locked) {
+    if (!primitiveId || item?.locked || (params?.designatorsOnly &&
+      (item.kind !== 'attribute' || item.key !== 'Designator' || item.text !== item.designator))) {
       skipped += 1;
       continue;
     }
@@ -468,7 +476,7 @@ export async function autoSilkscreen(params?: {
     if (best.score === 0) {
       const silk = rowsById.get(primitiveId);
       if (!silk) throw new Error(`丝印 ${primitiveId} 在查询结果里却没有对应的图元对象`);
-      await writeMove(silk.row, { x: best.x, y: best.y, rotation: best.rotation });
+      await writeMove(silk.row, { x: best.x, y: best.y, rotation: best.rotation }, params?.guard);
       moved += 1;
       const actual = await primitiveBox('移动后的丝印', primitiveId);
       if (score(primitiveId, actual) !== 0) throw new Error(`丝印 ${primitiveId} 实际外框仍有冲突，已停止自动避让`);

@@ -1,29 +1,20 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
 
 export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
-  server.tool('pcb_move_silkscreen', '移动丝印文字', {
-    primitiveId: z.string().describe('丝印图元 ID'),
-    x: z.number().describe('X 坐标 (mil)'),
-    y: z.number().describe('Y 坐标 (mil)'),
-    rotation: z.number().optional().describe('旋转角度'),
-  }, async ({ primitiveId, x, y, rotation }: { primitiveId: string; x: number; y: number; rotation?: number }) => {
-    const params: Record<string, unknown> = { primitiveId, x, y };
-    if (rotation !== undefined) params.rotation = rotation;
-    const data = await bridge.command('move_silkscreen', params);
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  const documentUuid = z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB');
+  server.tool('pcb_move_silkscreen', '移动可见丝印文字并检查焊盘间距', {
+    documentUuid, primitiveId: z.string().trim().min(1).describe('丝印图元 ID'),
+    x: z.number().finite().describe('X 坐标 (mil)'),
+    y: z.number().finite().describe('Y 坐标 (mil)'),
+    rotation: z.number().finite().optional().describe('旋转角度'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'move_silkscreen_checked', params));
 
-  server.tool('pcb_auto_silkscreen', '自动排列丝印，避开焊盘/过孔/其它丝印', {
-    onlyConflicted: z.boolean().optional().describe('只处理已经有冲突的（默认全处理）'),
-    maxMoves: z.number().optional().describe('最多挪几条，默认 80'),
-  }, async ({ onlyConflicted, maxMoves }: { onlyConflicted?: boolean; maxMoves?: number }) => {
-    const params: Record<string, unknown> = {};
-    if (onlyConflicted !== undefined) params.onlyConflicted = onlyConflicted;
-    if (maxMoves !== undefined) params.maxMoves = maxMoves;
-    const data = await bridge.command('auto_silkscreen', params);
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  server.tool('pcb_auto_silkscreen', '自动避让元件位号，保留接口标注和方向提示，返回剩余冲突', {
+    documentUuid, onlyConflicted: z.boolean().default(true).describe('仅检查有冲突的移动目标'),
+    maxMoves: z.number().int().positive().default(80).describe('最多移动的位号数量'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'auto_silkscreen_checked', params));
 
   server.tool('pcb_get_silkscreens', '查询丝印文字，可顺带检测压焊盘/出板框/互相重叠', {
     includeConflicts: z.boolean().optional().describe('是否一并返回冲突检测结果'),
