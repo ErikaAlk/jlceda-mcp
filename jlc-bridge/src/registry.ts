@@ -47,6 +47,15 @@ import { assertTarget, designCommands } from './commands/design';
 
 type Handler = (params: Record<string, any>) => Promise<any> | any;
 
+function checkedRead(read: Handler): Handler {
+  return async params => {
+    if (typeof params.guard !== 'function') throw new Error('请先指定读取目标 PCB');
+    const result = await read(params);
+    await params.guard();
+    return result;
+  };
+}
+
 const checkedRelocation: Handler = p => {
   if (typeof p.guard !== 'function') throw new Error('请先指定搬迁目标 PCB');
   return relocateComponent(p as any);
@@ -90,10 +99,12 @@ const HANDLERS: Record<string, Handler> = {
   get_state: () => getPCBState(),
   get_feature_support: () => getFeatureSupport(),
   get_pads: (p) => getPads(p),
+  get_pads_checked: checkedRead(p => getPads(p)),
   get_tracks: (p) => getTracks(p),
   get_net_primitives: (p) => getNetPrimitives(p as any),
   get_board_info: () => getBoardInfo(),
   run_drc: () => runDRC(),
+  run_drc_checked: checkedRead(() => runDRC()),
   screenshot: () => takeScreenshot(),
 
   // PCB 写
@@ -140,6 +151,7 @@ const HANDLERS: Record<string, Handler> = {
 
   // 丝印
   get_silkscreens: (p) => getSilkscreens(p),
+  get_silkscreens_checked: checkedRead(p => getSilkscreens(p)),
   review_silkscreen: p => reviewSilkscreen(p),
   review_silkscreen_content: p => reviewSilkscreen(p),
   review_pin_labels: p => reviewPinLabels(p as any),

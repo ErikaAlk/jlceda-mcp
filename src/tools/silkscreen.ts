@@ -95,13 +95,13 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
       params.allowedRotations || params.maxRadius !== undefined ? 'auto_silkscreen_oriented' : 'auto_silkscreen_checked', params));
 
   server.tool('pcb_get_silkscreens', '查询丝印文字，可顺带检测压焊盘/出板框/互相重叠', {
-    padClearance,
+    documentUuid, padClearance,
     includeConflicts: z.boolean().optional().describe('是否一并返回冲突检测结果'),
     onlyConflicted: z.boolean().optional().describe('只返回有冲突的（隐含开启检测）'),
   }, async (params: Record<string, unknown>) => {
-    const data = await bridge.command('get_silkscreens', params);
+    const reply = await checkedPcbCommand(bridge, 'get_silkscreens_checked', params);
     if ((params.includeConflicts || params.onlyConflicted) &&
-        (data as { padClearance?: number }).padClearance !== params.padClearance) throw new Error('请更新扩展以核对焊盘间距');
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
+        JSON.parse(reply.content[0].text).padClearance !== params.padClearance) throw new Error('请更新扩展以核对焊盘间距');
+    return reply;
   });
 }

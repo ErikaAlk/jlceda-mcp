@@ -157,6 +157,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 丝印检查与避让
 
+`pcb_run_drc`、`pcb_get_silkscreens` 和 `pcb_get_pads` 支持指定 `documentUuid`，检查前后核对目标工程和 PCB。验收时确认返回的 `projectUuid` 和 `documentUuid` 与设计目标一致。
+
 `pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
 
 用 `pcb_review_pin_labels` 逐脚核对接口文字。先从原理图确认网络和插接方向，再按实际间距填写检查范围。例如核对 J1 的第 1 脚可传入 `{"designator":"J1","layer":3,"maxDistance":80,"padClearance":5,"labels":[{"padNumber":"1","text":"GND","expectedNet":"GND"}]}`。图层 3 为顶面，4 为底面，距离按外框计算，单位为 mil。示例间距仅用于演示。

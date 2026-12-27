@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
 import { sessions } from '../session.js';
+import { checkedPcbCommand } from './pcb-target.js';
+
+const documentUuid = z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB');
 
 const json = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
@@ -33,9 +36,8 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     return json(data);
   });
 
-  server.tool('pcb_run_drc', '运行 PCB 设计规则检查 (DRC)', {}, async () => {
-    return json(await bridge.command('run_drc'));
-  });
+  server.tool('pcb_run_drc', '运行 PCB 设计规则检查 (DRC)', { documentUuid },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'run_drc_checked', params));
 
   server.tool(
     'pcb_get_tracks',
@@ -56,25 +58,12 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     'pcb_get_pads',
     '查询焊盘信息，可按元件位号或网络过滤',
     {
+      documentUuid,
       designator: z.string().optional().describe('元件位号，如 U1（可选）'),
       nets: z.array(z.string()).optional().describe('只看这些网络上的焊盘（可选）'),
       includeBBox: z.boolean().optional().describe('是否返回外框（可选，慢一些）'),
     },
-    async ({
-      designator,
-      nets,
-      includeBBox,
-    }: {
-      designator?: string;
-      nets?: string[];
-      includeBBox?: boolean;
-    }) => {
-      const params: Record<string, unknown> = {};
-      if (designator !== undefined) params.designator = designator;
-      if (nets !== undefined) params.nets = nets;
-      if (includeBBox !== undefined) params.includeBBox = includeBBox;
-      return json(await bridge.command('get_pads', params));
-    },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'get_pads_checked', params),
   );
 
   server.tool(
