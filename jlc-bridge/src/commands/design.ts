@@ -1,6 +1,6 @@
 import { delay, edaApi } from '../eda';
 import { getPads } from './pcb-state';
-import { moveComponent } from './pcb-edit';
+import { moveComponent, routeTrack } from './pcb-edit';
 
 type Params = Record<string, any>;
 type Point = { x: number; y: number };
@@ -161,10 +161,6 @@ async function createOutline(p: Params) {
 
 async function routePads(p: Params) {
   await active(p, 3);
-  const layers: IPCB_LayerItem[] = await edaApi().pcb_Layer.getAllLayers();
-  if (!layers.some(l => l.id === p.layer && l.type === 'SIGNAL' && l.layerStatus !== 0 && !l.locked)) {
-    throw new Error('请选择当前 PCB 已启用且未锁定的信号层');
-  }
   const { pads } = await getPads({ limit: Number.MAX_SAFE_INTEGER });
   const locate = (end: End) => {
     const rows = pads.filter((v: any) => v.designator === end.designator && String(v.padNumber) === end.pin);
@@ -176,24 +172,8 @@ async function routePads(p: Params) {
   const a = locate(p.from), b = locate(p.to);
   if (a.net !== b.net) throw new Error('两个焊盘所属网络不同');
   const points = path(a, p.via, b);
-  const api = edaApi().pcb_PrimitiveLine;
-  const primitiveIds = [];
-  for (let i=1; i<points.length; i++) {
-    await active(p, 3);
-    const s = points[i-1], t = points[i];
-    const line = requireValue(await api.create(a.net, p.layer, s.x, s.y, t.x, t.y, p.width, false),
-      `第 ${i} 段创建失败`);
-    const id = line.getState_PrimitiveId();
-    const read = requireValue(await api.get(id), `未读回第 ${i} 段导线，请核对画布`);
-    const near = (u: number, v: number) => Math.abs(u - v) < 0.001;
-    const same = (u: Point, v: Point) => near(read.getState_StartX(), u.x) &&
-      near(read.getState_StartY(), u.y) && near(read.getState_EndX(), v.x) && near(read.getState_EndY(), v.y);
-    if (read.getState_Layer() !== p.layer || read.getState_Net() !== a.net ||
-        !near(read.getState_LineWidth(), p.width) || !(same(s,t) || same(t,s))) {
-      throw new Error(`第 ${i} 段导线读回结果与请求不符，请核对 ${id}`);
-    }
-    primitiveIds.push(id);
-  }
+  const { primitiveIds } = await routeTrack({ net: a.net, layer: p.layer, points, width: p.width,
+    guard: () => active(p, 3) });
   return { net: a.net, primitiveIds };
 }
 
@@ -262,11 +242,17 @@ export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
     if (!api.rebuildAllCopperRegions) throw new Error('当前 EDA 尚未支持重建覆铜');
     const changed: string[] = [];
     if (p.removeIslands === true) {
-      for (const pour of await api.getAll()) {
-        if (!pour.getState_PreserveSilos()) continue;
+      const pours: IPCB_PrimitivePour[] = await api.getAll();
+      const pending = pours.filter(pour => pour.getState_PreserveSilos());
+      const locked = pending.filter(pour => pour.getState_PrimitiveLock());
+      if (locked.length) {
+        throw new Error(`待修改的铺铜区域已锁定：${locked.map(pour => pour.getState_PrimitiveId()).join('、')}`);
+      }
+      for (const pour of pending) {
         await active(p, 3);
         pour.toAsync();
         await pour.reset();
+        if (!pour.getState_PreserveSilos()) continue;
         if (pour.getState_PrimitiveLock()) throw new Error('请核对被锁定的铺铜区域');
         pour.setState_PreserveSilos(false);
         await active(p, 3);

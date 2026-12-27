@@ -47,8 +47,14 @@ import { assertTarget, designCommands } from './commands/design';
 
 type Handler = (params: Record<string, any>) => Promise<any> | any;
 
+const checkedRelocation: Handler = p => {
+  if (typeof p.guard !== 'function') throw new Error('请先指定搬迁目标 PCB');
+  return relocateComponent(p as any);
+};
+
 const HANDLERS: Record<string, Handler> = {
   ...designCommands,
+  pcb_rebuild_copper_checked: designCommands.pcb_rebuild_copper,
   pcb_agent_checked: async ({ action, params, projectUuid, documentUuid }) => {
     if (!projectUuid || !documentUuid || !Object.prototype.hasOwnProperty.call(HANDLERS, action) || action === 'pcb_agent_checked') {
       throw new Error('代理动作或目标无效');
@@ -93,15 +99,17 @@ const HANDLERS: Record<string, Handler> = {
   // PCB 写
   move_component: (p) => moveComponent(p as any),
   relocate_component: (p) => relocateComponent(p as any),
-  relocate_component_verified: (p) => {
-    if (typeof p.guard !== 'function') throw new Error('请先指定搬迁目标 PCB');
-    return relocateComponent(p as any);
-  },
+  relocate_component_verified: checkedRelocation,
+  relocate_component_with_readback: checkedRelocation,
   preview_relocation: (p) => relocateComponent(p as any, true),
   select_component: (p) => selectComponent(p as any),
   delete_selected: () => deleteSelected(),
   create_pcb_component: (p) => createPcbComponent(p as any),
   route_track: (p) => routeTrack(p as any),
+  route_track_verified: (p) => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定布线目标 PCB');
+    return routeTrack(p as any);
+  },
   delete_tracks: (p) => deleteTracks(p),
   create_via: (p) => createVia(p as any),
   delete_via: (p) => deleteVia(p),

@@ -19,6 +19,19 @@ import {
 // ─── 元件 ───
 
 type ComponentMove = { x: number; y: number; rotation?: number };
+type Placement = Required<ComponentMove>;
+
+function placement(row: IPCB_PrimitiveComponent): Placement {
+  const current = { x: row.getState_X(), y: row.getState_Y(), rotation: row.getState_Rotation() };
+  if (!Object.values(current).every(Number.isFinite)) throw new Error('元件位置或角度无效，请核对画布');
+  return current;
+}
+
+function samePlacement(a: Placement, b: Placement) {
+  const delta = (a.rotation % 360) - (b.rotation % 360);
+  return Math.abs(a.x - b.x) < 1e-7 && Math.abs(a.y - b.y) < 1e-7 &&
+    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
+}
 
 async function findComponentRow(
   designator: string,
@@ -62,10 +75,14 @@ async function writeComponentMove(
   row: IPCB_PrimitiveComponent,
   move: ComponentMove,
   guard?: () => Promise<unknown>,
+  expected?: Placement,
 ): Promise<number> {
   // getAll 给的对象本来就是异步模式。同步模式下 reset() 和 setState_* 每改一个字段都会调一次 done()，同样不 await
   row.toAsync();
   await row.reset();
+  if (expected && (row.getState_Designator() !== designator || !samePlacement(placement(row), expected))) {
+    throw new Error('元件位号、位置或角度已改变，请重新预览');
+  }
   if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
   // reset() 之后 otherProperty 是画布上完整的属性表
   const attrs = row.getState_OtherProperty();
@@ -138,11 +155,9 @@ export async function relocateComponent(params: {
     }
   }
   const componentLocked = targetRow.getState_PrimitiveLock();
-  const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
+  const from = placement(targetRow);
   const to = { ...move, rotation: move.rotation ?? from.rotation };
-  const delta = (from.rotation % 360) - (to.rotation % 360);
-  const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
-    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
+  const unchanged = samePlacement(from, to);
   if (unchanged) {
     verifyTracks([]);
     if (params.guard) await params.guard();
@@ -211,16 +226,29 @@ export async function relocateComponent(params: {
       `连到 ${params.designator} 焊盘上的走线被锁定：${locked.join('、')}。解锁之后再搬，这次没有删任何走线，元件也没动`,
     );
   }
-  const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard);
-
-  if (lines.size > 0) {
-    if (params.guard) await params.guard();
-    await api.pcb_PrimitiveLine.delete([...lines.keys()]);
+  const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard, params.guard && from);
+  if (params.guard) {
+    await params.guard();
+    const read: IPCB_PrimitiveComponent | undefined = await api.pcb_PrimitiveComponent.get(targetId);
+    const actual = read && placement(read);
+    if (!actual || read?.getState_Designator() !== params.designator ||
+        samePlacement(actual, from) || !samePlacement(actual, to)) {
+      throw new Error('无法确认元件已移动到目标位置，已停止删除走线，请核对画布');
+    }
   }
-  if (arcs.size > 0) {
+  async function removeTracks(service: PCB_PrimitiveLine | PCB_PrimitiveArc, ids: string[]) {
+    if (!ids.length) return;
     if (params.guard) await params.guard();
-    await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
+    if (!await service.delete(ids)) throw new Error(`元件已移动，删除走线失败，请检查：${ids.join('、')}`);
+    if (params.guard) {
+      await params.guard();
+      const remaining = new Set(await service.getAllPrimitiveId());
+      const failed = ids.filter(id => remaining.has(id));
+      if (failed.length) throw new Error(`元件已移动，仍有走线未删除：${failed.join('、')}`);
+    }
   }
+  await removeTracks(api.pcb_PrimitiveLine, [...lines.keys()]);
+  await removeTracks(api.pcb_PrimitiveArc, [...arcs.keys()]);
   const deletedTracks = tracks.map((t) => t.getState_PrimitiveId());
 
   return {
@@ -278,6 +306,7 @@ export async function createPcbComponent(params: {
 // ─── 走线 / 过孔 ───
 
 export async function routeTrack(params: {
+  guard?: () => Promise<unknown>;
   net: string;
   points: Array<{ x: number; y: number }>;
   layer: number;
@@ -290,34 +319,45 @@ export async function routeTrack(params: {
   if (points.length < 2) throw new Error('points 至少要两个点');
 
   const width = params.width ?? 10;
+  if (!Number.isFinite(width) || width <= 0) throw new Error('线宽必须是正数');
+  if (!points.every(point => Number.isFinite(point?.x) && Number.isFinite(point?.y))) {
+    throw new Error('走线坐标必须是有限数字');
+  }
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].x === points[i - 1].x && points[i].y === points[i - 1].y) {
+      throw new Error(`第 ${i} 段走线端点重合`);
+    }
+  }
+  const layers: IPCB_LayerItem[] = await api.pcb_Layer.getAllLayers();
+  if (!layers.some(layer => layer.id === params.layer && layer.type === 'SIGNAL' && layer.layerStatus !== 0 && !layer.locked)) {
+    throw new Error('请选择当前 PCB 已启用且未锁定的信号层');
+  }
   const created: string[] = [];
-  const failed: Array<{ index: number; error: string }> = [];
-
+  const near = (u: number, v: number) => Math.abs(u - v) < 0.001;
   for (let i = 0; i < points.length - 1; i += 1) {
     const p1 = points[i];
     const p2 = points[i + 1];
-    try {
-      const line = await api.pcb_PrimitiveLine.create(
-        params.net,
-        params.layer,
-        p1.x,
-        p1.y,
-        p2.x,
-        p2.y,
-        width,
-        false,
-      );
-      created.push(getPrimitiveId(line));
-    } catch (error) {
-      // 旧版只往 console 打一句就算了，调用方看到 createdSegments 少了也不知道为什么。
-      failed.push({ index: i, error: error instanceof Error ? error.message : String(error) });
+    if (params.guard) await params.guard();
+    const line = await api.pcb_PrimitiveLine.create(
+      params.net, params.layer, p1.x, p1.y, p2.x, p2.y, width, false);
+    const id = line?.getState_PrimitiveId();
+    if (!id) throw new Error(`第 ${i + 1} 段未返回走线 ID，已核实 ${created.length} 段，请检查画布`);
+    if (params.guard) await params.guard();
+    const read: IPCB_PrimitiveLine | undefined = await api.pcb_PrimitiveLine.get(id);
+    if (!read) throw new Error(`未读回第 ${i + 1} 段走线 ${id}，请检查画布`);
+    const same = (a: typeof p1, b: typeof p2) => near(read.getState_StartX(), a.x) &&
+      near(read.getState_StartY(), a.y) && near(read.getState_EndX(), b.x) && near(read.getState_EndY(), b.y);
+    if (read.getState_Layer() !== params.layer || read.getState_Net() !== params.net ||
+        !near(read.getState_LineWidth(), width) || !(same(p1, p2) || same(p2, p1))) {
+      throw new Error(`第 ${i + 1} 段走线读回结果与请求不符，请核对 ${id}`);
     }
+    created.push(id);
   }
 
   return {
     createdSegments: created.length,
-    primitiveIds: created.filter(Boolean),
-    failedSegments: failed,
+    primitiveIds: created,
+    failedSegments: [],
   };
 }
 

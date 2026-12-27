@@ -90,8 +90,11 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     ...target, points: z.array(point).min(3).max(256), width: number.positive().default(4),
   });
   tool('pcb_get_outline', '读取板框层的折线、直线及圆弧，单位 mil', target);
-  tool('pcb_rebuild_copper', '重建指定 PCB 全部覆铜，之后重新检查 DRC。需要 EDA 4.1.140。', {
+  server.tool('pcb_rebuild_copper', '重建指定 PCB 全部覆铜，之后重新检查 DRC。需要 EDA 4.1.140。', {
     ...target, removeIslands: z.boolean().optional().describe('关闭所有铺铜区域的保留孤岛设置，再重新铺铜'),
+  }, async params => {
+    const action = params.removeIslands ? 'pcb_rebuild_copper_checked' : 'pcb_rebuild_copper';
+    return { content: [{ type: 'text', text: JSON.stringify(await bridge.command(action, params)) }] };
   });
   tool('pcb_mounting_hole', '新建非金属化圆形安装孔，中心坐标和直径单位 mil。完成后检查间距。', {
     ...target, ...point.shape, diameter: number.positive(),

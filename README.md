@@ -120,7 +120,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 预览、移动和搬迁均可传入 `documentUuid`。把预览返回的文档标识传给搬迁工具，可以防止切换 PCB 后误操作其他板子。执行时也会核对当前工程与文档。位置不变且角度相同（含整圈旋转）时，预览和搬迁均返回 `unchanged: true`，保留原有走线。
 
-搬迁时还可传入 `expectedComponentId`（预览中的 `componentId`）和 `expectedTrackIds`（`affectedTracks` 中的全部 `id`）。元件 ID 或即将删除的走线 ID 集合发生变化时会在写入前停止。空数组表示不允许删除任何走线。
+搬迁时还可传入 `expectedComponentId`（预览中的 `componentId`）和 `expectedTrackIds`（`affectedTracks` 中的全部 `id`）。元件 ID 或即将删除的走线 ID 集合发生变化时会在写入前停止。空数组表示不允许删除任何走线。搬迁会读回元件位置和角度，确认后才删除走线并复查图元 ID。删除失败时元件可能已移动，请先核对画布。
 
 ### 常用工具
 
@@ -206,6 +206,10 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+重建覆铜并关闭保留孤岛时，先检查所有需要修改的铺铜区域。存在锁定区域时列出其 ID 并停止写入。
+
+`pcb_route_track` 可传入目标 PCB 的 `documentUuid`，写入前会检查全部坐标、相邻点、线宽和信号层状态。坐标布线和焊盘布线均会逐段核对文档、端点、网络、线宽和层。执行中遇到错误将停止，已写入的线段会保留，请先核对画布。
 
 新增原理图和 PCB 快照、引脚差异、同层走线电阻、工作点、直流扫描、交流扫频、瞬态分析与上升时间检查。
 

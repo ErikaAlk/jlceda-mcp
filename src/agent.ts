@@ -146,7 +146,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           rotation: { type: 'number', description: '旋转角度（可选）' },
         }, required: ['designator', 'x', 'y'],
       },
-      execute: async (p) => bridge.command('relocate_component_verified', p),
+      execute: async (p) => bridge.command('relocate_component_with_readback', p),
     },
 
     // --- 走线 / 过孔 ---
@@ -160,7 +160,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           width: { type: 'number', description: '线宽 (mil)' },
         }, required: ['net', 'points', 'layer', 'width'],
       },
-      execute: async (p) => bridge.command('route_track', p),
+      execute: async (p) => bridge.command('route_track_verified', p),
     },
     {
       name: 'create_via', description: '创建过孔',
