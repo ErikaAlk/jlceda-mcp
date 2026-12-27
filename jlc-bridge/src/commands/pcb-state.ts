@@ -388,22 +388,16 @@ export async function getNetPrimitives(params: { net: string }): Promise<any> {
     }
   }
 
-  if (api?.pcb_PrimitiveVia?.getAll) {
-    try {
-      const rows = await api.pcb_PrimitiveVia.getAll();
-      for (const r of Array.isArray(rows) ? rows : []) {
-        if ((r?.getState_Net?.() || '') !== net) continue;
-        const id = r?.getState_PrimitiveId?.();
-        if (!id) continue;
-        result.vias.push({
-          primitiveId: id,
-          x: Number(r?.getState_X?.() ?? 0),
-          y: Number(r?.getState_Y?.() ?? 0),
-        });
-      }
-    } catch {
-      /* ignore */
-    }
+  const vias: IPCB_PrimitiveVia[] = await api.pcb_PrimitiveVia.getAll(net);
+  for (const via of vias) {
+    if (via.getState_Net() !== net) continue;
+    const primitiveId = via.getState_PrimitiveId();
+    if (!primitiveId) throw new Error('过孔缺少图元 ID');
+    result.vias.push({
+      primitiveId, x: via.getState_X(), y: via.getState_Y(),
+      holeDiameter: via.getState_HoleDiameter(), diameter: via.getState_Diameter(),
+      viaType: via.getState_ViaType(), primitiveLock: via.getState_PrimitiveLock(),
+    });
   }
 
   if (api?.pcb_PrimitivePad?.getAll) {
