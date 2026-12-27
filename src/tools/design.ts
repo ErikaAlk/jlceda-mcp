@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
+import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
 
 const name = z.string().trim().min(1);
 const number = z.number().finite();
@@ -11,6 +12,32 @@ const device = z.object({ libraryUuid: name, uuid: name });
 const rotation = z.number().finite().default(0);
 
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
+  if (inventoryConfigured()) server.tool('inventory_search',
+    '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
+    { keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
+      minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
+      minPower: number.nonnegative().optional().describe('最低额定功率，W'),
+      minCurrent: number.nonnegative().optional().describe('最低额定电流，A'),
+      maxTolerance: number.nonnegative().optional().describe('最大允许误差，百分数，1 表示 ±1%'),
+      limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().nonnegative().default(0) },
+    async ({ keyword, minQuantity, limit, offset, minVoltage, minPower, minCurrent, maxTolerance }) => {
+      const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
+      const matches = (await readInventory()).filter(row => {
+        if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
+        if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
+        if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
+        if (maxTolerance !== undefined && (row.tolerance === null || row.tolerance > maxTolerance)) return false;
+        const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
+        const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
+          spec(row.voltage, 'V'), spec(row.power, 'W'), spec(row.current, 'A'), spec(row.tolerance, '%'),
+          spec(row.load_cap, 'pF'),
+          row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').normalize('NFKC').toLowerCase();
+        return row.qty >= minQuantity && terms.every(term => text.includes(term));
+      }).sort((a, b) => b.qty - a.qty);
+      return { content: [{ type: 'text', text: JSON.stringify({
+        total: matches.length, items: matches.slice(offset, offset + limit),
+      }) }] };
+    });
   function tool(action: string, description: string, schema: z.ZodRawShape) {
     server.tool(action, description, schema, async params => ({
       content: [{ type: 'text' as const, text: JSON.stringify(await bridge.command(action, params)) }],
@@ -19,9 +46,26 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   tool('design_context', '读取当前工程、所有板子、原理图页及 PCB 的 UUID 和活动文档', {});
   tool('design_new_board', '在当前工程中新建独立板子及配套原理图、PCB，返回文档标识', { projectUuid: name });
   tool('design_save', '保存指定的当前文档，包括文档中的其他未保存修改', target);
-  tool('device_search', '搜索嘉立创器件库，返回符号、封装、3D 模型和供应商信息', {
+  server.tool('device_search', '搜索嘉立创器件库。连接库存管家后优先显示当前页立创料号匹配且数量充足的器件。选料前可用 inventory_search 查找库存料号。', {
     keyword: name, libraryUuid: name.optional(), limit: z.number().int().min(1).max(50).default(10),
     page: z.number().int().positive().default(1),
+    preferStock: z.boolean().default(inventoryConfigured()),
+    quantity: z.number().int().positive().safe().default(1).describe('需要的元件数量'),
+  }, async ({ preferStock, quantity, ...params }) => {
+    if (preferStock && !inventoryConfigured()) throw new Error('请先配置库存管家');
+    const [devices, stock] = await Promise.all([
+      bridge.command('device_search', params), preferStock ? readInventory() : undefined,
+    ]);
+    if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
+    const lookup = stockByCode(stock);
+    const rows = z.object({ properties: z.record(z.unknown()).nullish() }).passthrough().array().parse(devices);
+    const ranked = rows.map(row => {
+      const props = row.properties;
+      const available = lookup(String(props?.Supplier ?? ''), String(props?.['Supplier Part'] ?? ''));
+      return { ...row, inventory: available === undefined ? null :
+        { available, required: quantity, sufficient: available >= quantity } };
+    }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0));
+    return { content: [{ type: 'text', text: JSON.stringify(ranked) }] };
   });
   tool('device_get', '按库和器件 UUID 读取器件参数、子部件和封装绑定', { device });
   tool('sch_place_device', '从器件库放置原理图元件，返回实际引脚编号和坐标。坐标使用原理图单位。', {

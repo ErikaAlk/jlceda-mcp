@@ -41,6 +41,7 @@ export interface LinkStatus {
 
 export class BridgeLink {
   private target = process.env.JLC_EDA_SESSION;
+  private selection = 0;
   private groups = 0;
 
   async withinSession<T>(work: () => Promise<T>) {
@@ -53,11 +54,13 @@ export class BridgeLink {
 
   async selectSession(id: string | null) {
     if (this.groups) throw new Error('连续操作尚未结束，无法切换会话');
+    const selection = ++this.selection;
     if (id === null) {
       this.target = undefined;
       return { transport: 'WebSocket' };
     }
     const session = (await sessions()).find(item => item.sessionId === id && item.status === 'alive');
+    if (selection !== this.selection) throw new Error('会话选择已被后续请求取代');
     if (!session) throw new Error('指定的 EDA 会话尚未就绪或已关闭');
     if (this.groups) throw new Error('连续操作尚未结束，无法切换会话');
     this.target = id;
@@ -93,6 +96,7 @@ export class BridgeLink {
   }
 
   async command(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    if (this.closed) throw new Error('连接已关闭');
     if (this.target) return invoke(this.target, action, params);
     await this.ensureConnected();
     const ws = this.ws;
@@ -147,6 +151,7 @@ export class BridgeLink {
   private async doConnect(): Promise<void> {
     if (this.closed) throw new Error('link 已关闭');
     await this.electBroker();
+    if (this.closed) throw new Error('连接已关闭');
     await this.openSocket();
   }
 
@@ -157,7 +162,9 @@ export class BridgeLink {
   private async electBroker(): Promise<void> {
     if (this.broker) return;
     try {
-      this.broker = await startBroker({ port: this.port, log: this.log });
+      const broker = await startBroker({ port: this.port, log: this.log });
+      if (this.closed) return broker.close();
+      this.broker = broker;
       this.log('本进程当选 broker');
       if (this.electionTimer) {
         clearInterval(this.electionTimer);
@@ -190,6 +197,11 @@ export class BridgeLink {
 
       ws.on('open', () => {
         settled = true;
+        if (this.closed) {
+          ws.close();
+          reject(new Error('连接已关闭'));
+          return;
+        }
         this.ws = ws;
         ws.send(
           JSON.stringify({

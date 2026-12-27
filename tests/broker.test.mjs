@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
+import { once } from 'node:events';
 import { startBroker } from '../dist/broker.js';
 import { BridgeLink } from '../dist/link.js';
 import { PROTOCOL_VERSION, wsUrl } from '../dist/protocol.js';
@@ -47,6 +48,33 @@ async function waitFor(predicate, timeoutMs = 3000) {
   }
   return false;
 }
+
+test('关闭空闲连接不会中断其他窗口的命令', { timeout: 5000 }, async t => {
+  const port = takePort();
+  const broker = await startBroker({ port });
+  t.after(() => broker.close());
+  async function connect(role) {
+    const ws = new WebSocket(wsUrl(port));
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'hello', role }));
+    await once(ws, 'message');
+    return ws;
+  }
+  const target = await connect('eda');
+  const idle = await connect('eda');
+  const client = await connect('mcp');
+  const received = once(target, 'message');
+  client.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'cmd', action: 'ping', params: {}, id: 'pending' }));
+  assert.equal(JSON.parse((await received)[0]).id, 'pending');
+  const update = once(client, 'message');
+  idle.close();
+  assert.equal(JSON.parse((await update)[0]).t, 'state');
+  const failure = once(client, 'message');
+  target.close();
+  const reply = JSON.parse((await failure)[0]);
+  assert.equal(reply.id, 'pending');
+  assert.equal(reply.ok, false);
+});
 
 test('命令能从 mcp 经 broker 送到 EDA 再原路回来', async () => {
   const port = takePort();
