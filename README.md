@@ -340,12 +340,15 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 | 组 | 工具 |
 |---|---|
 | 读状态 | `pcb_get_state` `pcb_get_pads` `pcb_get_tracks` `pcb_get_net_primitives` `pcb_get_board_info` `pcb_get_silkscreens` `pcb_screenshot` |
-| 元件 | `pcb_move_component` `pcb_relocate_component`（自动断线）`pcb_batch_move` `pcb_select_component` `pcb_create_component` `pcb_delete_selected` |
+| [库存与选型](#连接库存管家) | `inventory_search` `inventory_devices` `inventory_bom`（配置库存后启用） |
+| [元件](#放置和批量移动元件) | `pcb_create_component` `pcb_move_component` `pcb_preview_batch_move` `pcb_batch_move` `pcb_preview_relocation` `pcb_relocate_component`（自动断线） |
+| [选区](#选中和删除图元) | `pcb_select_component` `pcb_get_selection` `pcb_delete_selected` |
+| [手焊与接线](#手焊插装检查) | `pcb_review_insertion` `pcb_review_solder_access` `pcb_review_connector_access` |
 | 布线 | `pcb_route_track` `pcb_create_via` `pcb_delete_tracks` `pcb_delete_via` |
 | 铜箔 | `pcb_create_copper_pour` `pcb_create_keepout` `pcb_delete_pour` `pcb_delete_keepout` |
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
-| 丝印 | `pcb_review_silkscreen`（检查位号、字号、笔画与冲突） `pcb_move_silkscreen`（按 ID 移动） `pcb_auto_silkscreen`（自动避让位号） |
-| 检查 | `pcb_run_drc` `sch_run_drc` |
+| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
+| 检查 | `pcb_run_drc` `sch_run_drc` `pcb_verify_nets` `pcb_route_stats` [`pcb_review_gerber`](#核对制造文件) |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
 | 原理图 | `sch_get_state`（元件+网络，可按位号过滤）`sch_get_netlist`（连接关系，可按网络/位号点查）`pcb_open_document` |
@@ -419,6 +422,12 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+手焊与接线检查支持核对成品孔、针距、排距、焊脚伸出量、首脚方向、烙铁接触空间和插头遮挡。丝印可逐脚检查，按预览清单移动位号，并在 Gerber 中复核阻焊开窗、板边、钻孔和阻焊桥。
+
+库存支持按精确封装和标称值选型，列出缺少料号、绑定或封装的批次，并单列冲突批次。PCB 走线统计可分别指定各网络的线宽门限。
+
+批量移动支持预览已连接的图元并核对实际位置。`pcb_delete_selected` 需要提供 `documentUuid` 和 `expectedIds`，请先用 `pcb_get_selection` 读取目标选区。
 
 新增 `inventory_devices`，按现有库存查找可用于原理图的器件。
 器件搜索同时核对供应商和料号的顶层字段与属性字段，信息有冲突时不关联库存。
