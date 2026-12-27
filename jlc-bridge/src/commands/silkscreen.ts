@@ -295,17 +295,26 @@ export async function getSilkscreens(params?: SilkQuery): Promise<any> {
   return (await readSilkscreens(params)).result;
 }
 
-export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number }) {
+export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number }) {
   if (!params.guard) throw new Error('请指定检查丝印的目标 PCB');
-  const { result } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
+  const { result, rowsById } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
   await params.guard();
   const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
   const labels = new Map<string, { primitiveId: string; layer: number; kind: string; parentPrimitiveId?: string }[]>();
   const normalize = (text: string) => text.normalize('NFKC').trim().toUpperCase();
   const conflicts = [];
   const parameters = [];
+  const typography = [];
   for (const item of result.silkscreens) {
     const { primitiveId, layer, kind, parentPrimitiveId, text, key, designator } = item;
+    const { row } = rowsById.get(primitiveId)!;
+    const lineWidth = row.getState_LineWidth();
+    const fontSize = row.getState_FontSize();
+    const reasons = [];
+    if (params.minLineWidth !== undefined && !(lineWidth >= params.minLineWidth)) reasons.push('笔画设置低于要求或无法读取');
+    if (params.minFontSize !== undefined && !(fontSize >= params.minFontSize)) reasons.push('字号低于要求或无法读取');
+    if (item.rotation % 90 !== 0) reasons.push('请核对倾斜文字的阅读方向');
+    if (reasons.length) typography.push({ primitiveId, layer, text, fontSize, lineWidth, reasons });
     if (item.hasConflict) conflicts.push({ primitiveId, layer, text, locked: item.locked, conflicts: item.conflicts });
     if (kind === 'attribute' && !item.valueVisible) continue;
     if (kind === 'attribute' && key !== 'Designator') {
@@ -330,7 +339,8 @@ export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: n
   }
   await params.guard();
   return { componentCount: components.length, textCount: result.totalSilkscreens, padClearance: result.padClearance,
-    missing, duplicate, detached, parameters, conflicts, conflictSummary: result.conflictSummary,
+    missing, duplicate, detached, parameters, typography, conflicts, conflictSummary: result.conflictSummary,
+    minFontSize: params.minFontSize, minLineWidth: params.minLineWidth,
     review: '核对独立文字、接口标注、极性和首脚。参数仅供精简参考，另查封装图形、阻焊开窗和制造文件。' };
 }
 
