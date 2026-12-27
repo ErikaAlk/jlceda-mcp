@@ -326,16 +326,18 @@ export async function reviewPinLabels(params: {
   const { result, obstacles } = await readSilkscreens({ includeConflicts: true, padClearance: params.padClearance });
   if (!obstacles) throw new Error('缺少丝印外框检查结果');
   await params.guard();
-  const otherAnchors = params.occupiedZones?.some(zone => zone.designator);
   const { pads }: { pads: { primitiveId: string; parentPrimitiveId: string; designator: string; padNumber: string; net: string;
     layer: number; hole: { metallization: boolean } | null; bbox?: Box }[] } =
-    await getPads({ designator: otherAnchors ? undefined : params.designator, limit: Number.MAX_SAFE_INTEGER,
+    await getPads({ limit: Number.MAX_SAFE_INTEGER,
       includeBBox: !!params.occupiedZones?.length && !result.silkscreens.length });
   const boxes = new Map(obstacles.pads.map(pad => [pad.primitiveId, pad.box]));
   const anchors = pads.map(pad => ({ ...pad, padNumber: String(pad.padNumber), bbox: boxes.get(pad.primitiveId) ?? pad.bbox }));
   const pins = params.designator ? padsOf(anchors, params.designator) :
     anchors.filter(pad => !pad.parentPrimitiveId && (pad.net || pad.hole?.metallization !== false));
   const occupied = locateOccupied(anchors, pins, params.occupiedZones);
+  const ownIds = new Set(pins.map(pin => pin.primitiveId));
+  const external = anchors.filter(pin => !ownIds.has(pin.primitiveId) &&
+    (pin.net || pin.hole?.metallization !== false) && (pin.layer === 12 || pin.layer === params.layer - 2));
   const requested = new Set(params.labels.map(label => params.designator ? label.padNumber : label.padId));
   if (requested.size !== params.labels.length) throw new Error('检查清单中存在重复的焊盘编号');
   const uncheckedPads = pins.filter(pin => !requested.has(params.designator ? pin.padNumber : pin.primitiveId))
@@ -362,13 +364,21 @@ export async function reviewPinLabels(params: {
         .map(pin => ({ padId: pin.primitiveId, padNumber: pin.padNumber, net: pin.net, distance: distanceTo(item.bbox, pin) }))
         .filter(pin => pin.distance <= distance + 0.001);
       const blockedBy = occupied.filter(o => boxIntersects(item.bbox, o.boundsMil)).map(({ index, label }) => ({ index, label }));
-      matches.push({ primitiveId: item.primitiveId, locked: item.locked, distance, nearby, conflicts: item.conflicts, blockedBy });
+      const otherNearby = [];
+      for (const pin of external) {
+        const gap = distanceTo(item.bbox, pin);
+        if (gap <= distance + 0.001) otherNearby.push({ padId: pin.primitiveId, designator: pin.designator,
+          padNumber: pin.padNumber, net: pin.net, distance: gap });
+      }
+      matches.push({ primitiveId: item.primitiveId, locked: item.locked, distance, nearby, otherNearby,
+        conflicts: item.conflicts, blockedBy });
     }
     if (!matches.length) reasons.push('指定面与距离内缺少完整标注');
     if (matches.length > 1) reasons.push('附近存在多条同名标注');
     if (matches.some(m => m.nearby.length)) reasons.push(params.designator ?
       '同一元件的其他焊盘更近或等距' : '其他独立焊盘更近或等距');
     if (matches.some(m => m.conflicts.length)) reasons.push('标注存在几何冲突');
+    if (matches.some(m => m.otherNearby.length)) reasons.push('接口以外的焊盘更近或等距，请核对标注指向');
     if (matches.some(m => m.blockedBy.length)) reasons.push('标注可能被已安装的物件遮挡');
     return { ...label, net: target.net, padId: target.primitiveId, matches, reasons };
   });
