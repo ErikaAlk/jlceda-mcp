@@ -127,6 +127,7 @@ async function moveKnown(row: IPCB_PrimitiveComponent, params: {
 
 export async function batchMove(params: {
   moves: (ComponentMove & { designator: string })[];
+  expectedMoves?: { designator: string; primitiveId: string; from: Placement; to: Placement; layer: number }[];
   guard: () => Promise<unknown>;
 }, preview = false) {
   if (typeof params.guard !== 'function' || !params.moves?.length) throw new Error('请指定目标 PCB 和移动清单');
@@ -151,7 +152,7 @@ export async function batchMove(params: {
     placement(row);
     return { row, designator, move: readComponentMove(item) };
   });
-  if (preview) {
+  if (preview || params.expectedMoves) {
     const rows = [];
     for (const { row, designator, move } of plan) {
       await params.guard();
@@ -171,11 +172,20 @@ export async function batchMove(params: {
           });
         }
       }
-      rows.push({ designator, primitiveId, from, to, unchanged, locked: row.getState_PrimitiveLock(), connections });
+      rows.push({ designator, primitiveId, layer: row.getState_Layer(), from, to, unchanged, locked: row.getState_PrimitiveLock(), connections });
     }
     await params.guard();
-    return { rows, reviewCount: rows.filter(row => row.locked || row.connections.length).length,
+    const reviewCount = rows.filter(row => row.locked || row.connections.length).length;
+    const expectedMoves = rows.map(({ designator, primitiveId, layer, from, to }) => ({ designator, primitiveId, layer, from, to }));
+    if (preview) return { rows, reviewCount, expectedMoves: reviewCount ? null : expectedMoves,
       note: '连接按焊盘列出，包含穿过焊盘的走线。另查目标位置间距、板边和铺铜。' };
+    if (reviewCount) throw new Error('存在锁定或已连接的元件，请重新预览并单独复核');
+    const expected = params.expectedMoves;
+    if (!expected || expected.length !== rows.length || rows.some((row, i) => {
+      const prior = expected[i];
+      return row.primitiveId !== prior.primitiveId || row.designator !== prior.designator ||
+        row.layer !== prior.layer || !samePlacement(row.from, prior.from) || !samePlacement(row.to, prior.to);
+    })) throw new Error('元件或移动方案已变化，请重新预览');
   }
   const placements = [];
   for (const { row, designator, move } of plan) {

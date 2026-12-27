@@ -28,7 +28,14 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   };
   server.tool('pcb_preview_batch_move', '只读核对批量移动的位号、锁定和焊盘连接风险，未检查目标位置间距', batch,
     (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'preview_batch_move', params));
-  server.tool('pcb_batch_move', '批量移动元件，预先核对全组位号与锁定状态，逐件读回，出错时停止并需检查画布', batch,
+  const position = move.pick({ x: true, y: true, rotation: true }).required();
+  server.tool('pcb_batch_move', '批量移动元件，预先核对全组位号与锁定状态，逐件读回，出错时停止并需检查画布', {
+    ...batch,
+    expectedMoves: z.array(z.object({
+      designator: move.shape.designator, primitiveId: z.string().min(1), layer: z.number().int(),
+      from: position, to: position,
+    })).min(1).optional().describe('预览返回的完整 expectedMoves，执行前核对位置并确保没有新增焊盘连接'),
+  },
     (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
 
   server.tool('pcb_select_component', '在编辑器中选中元件', {

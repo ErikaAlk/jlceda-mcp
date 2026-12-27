@@ -34,6 +34,8 @@ npm run build:all
 
 先用相同参数调用 `pcb_preview_batch_move`。逐件检查 `locked`、`unchanged` 以及各焊盘的 `connections`。预览列出 EDA 返回的连接图元，包含横穿焊盘的线段。另查目标位置间距和铺铜。已布线的器件先用 `pcb_preview_relocation` 复核断线清单。
 
+预览未发现锁定或连接风险时，将返回的 `expectedMoves` 与 `documentUuid` 原样传给 `pcb_batch_move`。执行前重新核对元件编号、安装面、起点、目标和焊盘连接。预览返回 null 时先处理需要复核的元件。
+
 `pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
 
 指定 `nets` 时，`netsWithoutSegments` 列出在所选层没有匹配直线的网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。
