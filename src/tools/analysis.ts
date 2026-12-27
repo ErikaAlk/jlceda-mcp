@@ -151,20 +151,34 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         withoutCandidate: suggestedQuantity === undefined ? undefined : unchecked.length * args.boards - suggestedQuantity,
         confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) };
       if (args.view === 'bom') return result(rows, args, summary);
+      type Allocation = { designator: string; quantity: number };
+      const afterCandidates = (index?: number) => {
+        const candidates = index === undefined ? undefined : suggestions?.byRow.get(index);
+        return args.boards - (candidates?.reduce((sum, c) => sum + c.quantity, 0) ?? 0);
+      };
       if (args.view === 'uncovered') {
         const gaps = checked.flatMap(row => {
-          const quantity = row.shortage - (row.suggestions?.reduce((n, c) => n + c.quantity, 0) ?? 0);
-          return quantity ? [{ part: row.part, designators: row.designators, quantity, confirmed: true }] : [];
+          if (!row.shortage) return [];
+          let available = row.available;
+          const targets = groups.get(row.part)!.missing.flatMap(index => {
+            const required = afterCandidates(index);
+            const picked = Math.min(available, required);
+            available -= picked;
+            return required > picked ? [{ designator: demands[index].designator, quantity: required - picked }] : [];
+          });
+          const quantity = targets.reduce((sum, target) => sum + target.quantity, 0);
+          return quantity ? [{ part: row.part, designators: targets.map(t => t.designator), targets, quantity, confirmed: true }] : [];
         });
         type Pending = Omit<typeof unchecked[number], 'index' | 'designator'>;
-        const pending = new Map<string, Pending & { designators: string[]; quantity: number; confirmed: boolean }>();
+        const pending = new Map<string, Pending & { designators: string[]; targets: Allocation[]; quantity: number; confirmed: boolean }>();
         for (const { index, designator, ...info } of unchecked) {
-          const quantity = args.boards - (suggestions?.byRow.get(index)?.reduce((n, c) => n + c.quantity, 0) ?? 0);
+          const quantity = afterCandidates(index);
           if (!quantity) continue;
           const key = info.part || info.mpn || info.value || info.name ? JSON.stringify(info) : String(index);
-          if (!pending.has(key)) pending.set(key, { ...info, designators: [], quantity: 0, confirmed: false });
+          if (!pending.has(key)) pending.set(key, { ...info, designators: [], targets: [], quantity: 0, confirmed: false });
           const group = pending.get(key)!;
           group.designators.push(designator);
+          group.targets.push({ designator, quantity });
           group.quantity += quantity;
         }
         const uncovered = [...gaps, ...pending.values()].sort((a, b) =>
@@ -174,10 +188,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       }
       const confirmed = checked.flatMap(row => {
         const group = groups.get(row.part)!;
-        const remaining = group.specs.map((spec, index) => {
-          const candidates = suggestions?.byRow.get(group.missing[index]);
-          return spec.required - (candidates?.reduce((sum, c) => sum + c.quantity, 0) ?? 0);
-        });
+        const remaining = group.specs.map((_, index) => afterCandidates(group.missing[index]));
         let index = 0;
         return row.picks.map(pick => {
           const targets = [];
