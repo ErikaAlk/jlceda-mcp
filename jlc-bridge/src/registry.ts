@@ -9,7 +9,7 @@
 
 import { APP_VERSION } from './config';
 import { getHub } from './hub';
-import { solderAccess } from './commands/assembly';
+import { connectorAccess, solderAccess } from './commands/assembly';
 import {
   getFeatureSupport,
   getNetPrimitives,
@@ -102,6 +102,7 @@ const HANDLERS: Record<string, Handler> = {
   get_pads: (p) => getPads(p),
   get_pads_checked: checkedRead(p => getPads(p)),
   solder_access: checkedRead(p => solderAccess(p as any)),
+  connector_access: checkedRead(p => connectorAccess(p as any)),
   get_tracks: (p) => getTracks(p),
   get_tracks_checked: checkedRead(p => getTracks(p)),
   get_net_primitives: (p) => getNetPrimitives(p as any),

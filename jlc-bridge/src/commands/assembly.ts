@@ -37,6 +37,31 @@ function obstacles(box: Box, assembly: Awaited<ReturnType<typeof readAssembly>>,
   return { components, pads };
 }
 
+type AccessZone = {
+  purpose: string; padNumber: string; dxMm: number; dyMm: number; widthMm: number; heightMm: number;
+};
+
+export async function connectorAccess(params: {
+  designator: string; side: number; zones: AccessZone[];
+}) {
+  const { designator, side, zones } = params;
+  const assembly = await readAssembly(designator, side);
+  const exclude = new Set(assembly.targets.map(p => p.primitiveId));
+  const rows = zones.map(zone => {
+    const anchors = assembly.targets.filter(p => String(p.padNumber) === zone.padNumber);
+    if (anchors.length !== 1) throw new Error(`定位焊盘 ${zone.padNumber} 不存在或不唯一`);
+    const anchor = anchors[0];
+    const x = (anchor.bbox.minX + anchor.bbox.maxX) / 2 + zone.dxMm / 0.0254;
+    const y = (anchor.bbox.minY + anchor.bbox.maxY) / 2 + zone.dyMm / 0.0254;
+    const hx = zone.widthMm / 0.0254 / 2, hy = zone.heightMm / 0.0254 / 2;
+    const boundsMil = { minX: x - hx, maxX: x + hx, minY: y - hy, maxY: y + hy };
+    return { ...zone, anchorId: anchor.primitiveId, boundsMil, ...obstacles(boundsMil, assembly, exclude) };
+  });
+  return { designator, side, componentLayer: assembly.target.layer, rows,
+    reviewCount: rows.filter(row => row.components.length || row.pads.length).length,
+    note: '二维检查不包含目标接口自身、外壳或其他插头的配合件。请另查高度、工具转动、线束弯曲和插拔路径。' };
+}
+
 export async function solderAccess(params: {
   designator: string; side: number; reachMm: number; widthMm: number;
 }) {

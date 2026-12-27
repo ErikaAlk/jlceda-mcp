@@ -23,6 +23,18 @@ const pin = z.discriminatedUnion('shape', [
 ]);
 
 export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
+  server.tool('pcb_review_connector_access', '按端子、排针的实际接线方向检查进线、插拔、紧固和退线区域的二维遮挡', {
+    documentUuid: name, designator: name,
+    side: z.union([z.literal(1), z.literal(2)]).describe('操作面，1 顶面，2 底面'),
+    zones: z.array(z.object({
+      purpose: name.describe('操作用途，例如进线、螺丝刀、按压解锁'),
+      padNumber: name.describe('定位焊盘编号，以焊盘外框中心为原点'),
+      dxMm: z.number().finite().describe('区域中心沿 PCB X 轴的偏移 (mm)'),
+      dyMm: z.number().finite().describe('区域中心沿 PCB Y 轴的偏移 (mm)'),
+      widthMm: size.describe('操作范围沿 X 轴的宽度 (mm)'),
+      heightMm: size.describe('操作范围沿 Y 轴的长度 (mm)'),
+    })).min(1).max(100),
+  }, params => checkedPcbCommand(bridge, 'connector_access', params));
   server.tool('pcb_review_solder_access', '只读筛查手焊和返修的烙铁接近方向，按焊盘列出邻件与其他焊盘的遮挡', {
     documentUuid: name, designator: name,
     side: z.union([z.literal(1), z.literal(2)]).describe('烙铁所在面，1 顶面，2 底面'),

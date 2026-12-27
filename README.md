@@ -173,6 +173,12 @@ jlc-bridge/build/jlc-bridge.eext
 
 `directions` 列出各方向矩形范围内的同面邻件、焊盘及贯穿孔，`candidates` 列出未发现这些遮挡的方向。检查采用二维外框，未包含目标元件本体、工具倾角、器件高度和外部夹具。结合装配先后顺序及实物复核。
 
+### 接线与插拔空间
+
+用 `pcb_review_connector_access` 指定 `documentUuid`、接口位号 `designator`、操作面 `side`（1 顶面，2 底面）。按实际配合图和工具尺寸在 `zones` 中分别列出进线、插拔、紧固和解锁所需的矩形。
+
+每个区域填写用途 `purpose` 和定位焊盘 `padNumber`。从焊盘外框中心沿 PCB 坐标轴偏移 `dxMm`、`dyMm` 得到区域中心，`widthMm`、`heightMm` 分别为沿 X、Y 的尺寸。所有输入均为毫米，底面也沿用 PCB 坐标。返回的 `boundsMil` 可直接与画布坐标比较。邻件和其他焊盘的外框只作二维筛查，另核实插头、外壳和工具的完整运动。
+
 ### 走线查询
 
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。
