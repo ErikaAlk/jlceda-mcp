@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
+import { inventoryConfigured, readInventory } from '../inventory.js';
 
 const name = z.string().trim().min(1);
 const number = z.number().finite();
@@ -11,6 +12,21 @@ const device = z.object({ libraryUuid: name, uuid: name });
 const rotation = z.number().finite().default(0);
 
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
+  if (inventoryConfigured()) server.tool('inventory_search',
+    '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
+    { keyword: name, minQuantity: z.number().int().nonnegative().default(1),
+      limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().nonnegative().default(0) },
+    async ({ keyword, minQuantity, limit, offset }) => {
+      const terms = keyword.toLowerCase().split(/\s+/);
+      const matches = (await readInventory()).filter(row => {
+        const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
+          row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').toLowerCase();
+        return row.qty >= minQuantity && terms.every(term => text.includes(term));
+      }).sort((a, b) => b.qty - a.qty);
+      return { content: [{ type: 'text', text: JSON.stringify({
+        total: matches.length, items: matches.slice(offset, offset + limit),
+      }) }] };
+    });
   function tool(action: string, description: string, schema: z.ZodRawShape) {
     server.tool(action, description, schema, async params => ({
       content: [{ type: 'text' as const, text: JSON.stringify(await bridge.command(action, params)) }],

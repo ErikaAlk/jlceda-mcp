@@ -1,0 +1,36 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+
+const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
+const config = z.object({
+  host: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
+  user: z.string().regex(/^[a-z_][a-z0-9_-]*$/),
+  database: z.string().regex(/^\/[a-zA-Z0-9_./-]+$/),
+  programData: z.string().min(1).optional(),
+}).strict();
+const item = z.object({
+  name: z.string(), alias: z.string(), value: z.string(), footprint: z.string(),
+  brand: z.string(), mpn: z.string(), lcsc: z.string(), location: z.string(),
+  qty: z.number().int().nonnegative(), cls: z.string(), sub: z.string(),
+  voltage: z.number().nullable(), power: z.number().nullable(), tolerance: z.number().nullable(),
+  current: z.number().nullable(), dielectric: z.string(), color: z.string(),
+});
+export type Stock = z.infer<typeof item>;
+export const inventoryConfigured = () => existsSync(file);
+
+export async function readInventory(): Promise<Stock[]> {
+  const { host, user, database, programData } = config.parse(JSON.parse(readFileSync(file, 'utf8')));
+  // 仅传固定列名，搜索条件和工程数据留在本机。
+  const query = "SELECT json_group_array(json_object(" +
+    Object.keys(item.shape).map(key => `'${key}',${key}`).join(',') + ')) FROM items';
+  const { stdout } = await promisify(execFile)('ssh', [
+    '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
+    host, 'runuser', '-u', user, '--', 'sqlite3', '-readonly', database, `"${query}"`,
+  ], { timeout: 12000, windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+    env: programData ? { ...process.env, ProgramData: programData } : process.env });
+  return item.array().parse(JSON.parse(stdout));
+}

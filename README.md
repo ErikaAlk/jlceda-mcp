@@ -83,6 +83,18 @@ jlc-bridge/build/jlc-bridge.eext
 
 复查连接时，打开原理图页，向 `pcb_verify_nets` 传入同板 PCB 的 `documentUuid`。它会核对引脚和焊盘的网络名称，包括大小写和空网络，列出缺失或重复映射。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
 
+### 连接库存管家
+
+在运行 MCP 的用户主目录创建 `.config/jlceda-mcp/inventory.json`，然后重启 MCP。示例使用已配置密钥和主机指纹的 SSH 别名。
+
+```json
+{ "host": "inventory-server", "user": "parts", "database": "/srv/inventory/parts.db" }
+```
+
+远端登录账户需能通过 `runuser` 以指定的服务账户运行支持 JSON 的 SQLite 命令行。服务每次以只读模式查询库存管家的 `items` 表，在本机筛选。未配置时隐藏库存工具。Windows 客户端若过滤了 OpenSSH 需要的环境变量，在配置中加入 `"programData": "C:/ProgramData"`，路径按本机实际位置填写。
+
+选料时先调用 `inventory_search`，例如 `{"keyword":"0603 10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
+
 ### 常用工具
 
 | 组 | 工具 |
@@ -166,9 +178,9 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 
 ### 未发布
 
-增加指定工程窗口、器件库、原理图编辑、布线、覆铜重建和外壳生成。修复半离线客户端连接及错误文档上的 PCB 检查，展开分组的 DRC 结果。
+新增库存管家只读检索，支持按最低数量筛选。
 
-### 未发布
+增加指定工程窗口、器件库、原理图编辑、布线、覆铜重建和外壳生成。修复半离线客户端连接及错误文档上的 PCB 检查，展开分组的 DRC 结果。
 
 **2026-09-29** `pcb_move_component`、`pcb_relocate_component`（以及逐个调用前者的 `pcb_batch_move`）在 EDA 拒绝写入时照样报成功。
 `pcb_PrimitiveComponent.modify` 在 `api.js` 里调 `done()` 时没有 await，EDA 报的「对象参数不正确，无法应用到画布」没人接；
