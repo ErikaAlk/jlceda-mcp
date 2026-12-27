@@ -9,11 +9,13 @@ interface Part {
   pkg: string;
   key: string;
   valueKey: string;
+  valueNum: number | null;
   mpnReal: string;
   unitAssumed: boolean;
   warnings: string[];
 }
 interface Core {
+  parseFrequency(value: string): { hz: number } | null;
   normalizePart(raw: object): Part;
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
 }
@@ -94,9 +96,48 @@ export function planPicking(inventory: Stock[], reserved: Map<string, number>) {
 
 // 规格分配不阻塞桥接心跳，模块的日志和错误路径也不进入 MCP 通道。
 export function matchStock(...args: Parameters<typeof suggestStock>) {
-  return new Promise<ReturnType<typeof suggestStock>>((resolve, reject) => {
+  return runStockWorker({ action: 'suggest', args });
+}
+
+export interface Nominal { cls: 'R' | 'C' | 'L' | 'XTAL'; value: number }
+
+function normalizeForMatch<T extends { value: string; comment?: string }>(core: Core, raw: T) {
+  const part = core.normalizePart(raw);
+  if (part.cls !== 'XTAL') return part;
+  // 晶振描述常把封装尺寸写在频率前面，单独的数字不能当成赫兹。
+  const text = [raw.value, raw.comment].join(' ').normalize('NFKC').trim();
+  if (!text) return part;
+  const frequencies = new Map<number, string>();
+  for (const token of text.matchAll(/(?<![\d.])\d+(?:\.\d+)?\s*[kmg]?hz(?![a-z0-9])/gi)) {
+    const parsed = core.parseFrequency(token[0]);
+    if (parsed && Number.isFinite(parsed.hz) && parsed.hz > 0) frequencies.set(parsed.hz, token[0]);
+  }
+  if (frequencies.size !== 1) return { ...part, unitAssumed: true, valueKey: '', valueNum: null,
+    warnings: [...part.warnings, '请核对晶振频率和单位'] };
+  const frequency = core.normalizePart({ cls: 'XTAL', value: [...frequencies.values()][0], footprint: part.pkg });
+  return { ...part, valueKey: frequency.valueKey, valueNum: frequency.valueNum, key: frequency.key };
+}
+
+export function filterNominal(corePath: string, items: Stock[], nominal: Nominal) {
+  const core = loadCore(corePath);
+  return items.filter(item => {
+    const part = normalizeForMatch(core, item);
+    return part.cls === nominal.cls && !part.unitAssumed && part.valueNum !== null &&
+      Number(part.valueNum.toPrecision(12)) === Number(nominal.value.toPrecision(12));
+  });
+}
+
+export function searchNominal(...args: Parameters<typeof filterNominal>) {
+  return runStockWorker({ action: 'nominal', args });
+}
+
+type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal };
+export type StockJob = { [K in keyof Operations]: { action: K; args: Parameters<Operations[K]> } }[keyof Operations];
+
+function runStockWorker<T extends StockJob>(job: T) {
+  return new Promise<ReturnType<Operations[T['action']]>>((resolve, reject) => {
     const worker = new Worker(new URL('./stock-worker.js', import.meta.url), {
-      workerData: args, stdout: true, stderr: true,
+      workerData: job, stdout: true, stderr: true,
     });
     worker.stdout.resume();
     worker.stderr.resume();
@@ -129,20 +170,25 @@ export function matchStock(...args: Parameters<typeof suggestStock>) {
   });
 }
 
-export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],
-  demands: Demand[]) {
+function loadCore(corePath: string) {
   if (!statSync(corePath).isFile()) throw new TypeError('本地匹配模块必须是文件');
   const core: Core = createRequire(import.meta.url)(corePath);
   if (typeof core?.normalizePart !== 'function' || typeof core?.checkSpecs !== 'function') {
     throw new TypeError('库存管家的本地匹配模块缺少规格核对接口');
   }
+  return core;
+}
+
+export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],
+  demands: Demand[]) {
+  const core = loadCore(corePath);
   const stock = surplus.map(({ item, free }, index) => {
-    const part = core.normalizePart({ ...item, loadCap: item.load_cap });
+    const part = normalizeForMatch(core, { ...item, loadCap: item.load_cap });
     return { part, item, free, node: demands.length + index };
   });
 
   const requests = demands.map((demand, index) => {
-    const need = core.normalizePart(demand);
+    const need = normalizeForMatch(core, demand);
     const candidates = stock.flatMap(batch => {
       const { part, free } = batch;
       if (!free || !need.pkg || need.pkg !== part.pkg || need.cls !== part.cls) return [];

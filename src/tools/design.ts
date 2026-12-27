@@ -1,7 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
+import { inventoryConfigured, readInventory, readStockSnapshot, stockByCode } from '../inventory.js';
+import { searchNominal } from '../stock-candidates.js';
+import { isLcsc, lcscCode } from '../lcsc.js';
 
 const name = z.string().trim().min(1);
 const number = z.number().finite();
@@ -10,34 +12,83 @@ const endpoint = z.object({ designator: name, pin: name });
 const target = { documentUuid: name.describe('当前原理图页或 PCB 的 UUID，由 design_context 获取') };
 const device = z.object({ libraryUuid: name, uuid: name });
 const rotation = z.number().finite().default(0);
+const supplierFields = z.object({
+  supplier: z.string().nullish(), supplierId: z.string().nullish(), properties: z.record(z.unknown()).nullish(),
+});
+
+function deviceCode(row: z.infer<typeof supplierFields>) {
+  const suppliers = [row.supplier, row.properties?.Supplier].map(s => String(s ?? '').trim()).filter(Boolean);
+  const codes = [row.supplierId, row.properties?.['Supplier Part']].map(s => String(s ?? '').trim()).filter(Boolean).map(lcscCode);
+  if (!suppliers.length || !suppliers.every(isLcsc) || new Set(codes).size !== 1) return '';
+  return codes[0];
+}
+
+const inventoryFilter = z.object({
+  nominal: z.object({ cls: z.enum(['R', 'C', 'L', 'XTAL']), value: number.nonnegative() })
+    .optional().describe('精确标称值，电阻用 Ω、电容用 F、电感用 H、晶振用 Hz。例如 100nF 填 {"cls":"C","value":1e-7}，需配置 corePath'),
+  keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
+  minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
+  minPower: number.nonnegative().optional().describe('最低额定功率，W'),
+  minCurrent: number.nonnegative().optional().describe('最低额定电流，A'),
+  maxTolerance: number.nonnegative().optional().describe('最大允许误差，百分数，1 表示 ±1%'),
+});
+const offset = z.number().int().safe().nonnegative().default(0);
+const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
+
+async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
+  const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
+  const { items, corePath } = await readStockSnapshot();
+  const matches = items.filter(row => {
+    if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
+    if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
+    if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
+    if (maxTolerance !== undefined && (row.tolerance === null || row.tolerance > maxTolerance)) return false;
+    const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
+      spec(row.voltage, 'V'), spec(row.power, 'W'), spec(row.current, 'A'), spec(row.tolerance, '%'),
+      spec(row.load_cap, 'pF'), row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric]
+      .join(' ').normalize('NFKC').toLowerCase();
+    return row.qty >= minQuantity && terms.every(term => text.includes(term));
+  }).sort((a, b) => b.qty - a.qty);
+  if (!nominal) return matches;
+  if (!corePath) throw new Error('按标称值筛选需配置库存管家的 corePath');
+  return searchNominal(corePath, matches, nominal);
+}
 
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_search',
     '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
-    { keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
-      minVoltage: number.nonnegative().optional().describe('最低耐压，V'),
-      minPower: number.nonnegative().optional().describe('最低额定功率，W'),
-      minCurrent: number.nonnegative().optional().describe('最低额定电流，A'),
-      maxTolerance: number.nonnegative().optional().describe('最大允许误差，百分数，1 表示 ±1%'),
-      limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().nonnegative().default(0) },
-    async ({ keyword, minQuantity, limit, offset, minVoltage, minPower, minCurrent, maxTolerance }) => {
-      const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
-      const matches = (await readInventory()).filter(row => {
-        if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
-        if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
-        if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
-        if (maxTolerance !== undefined && (row.tolerance === null || row.tolerance > maxTolerance)) return false;
-        const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
-        const text = [row.name, row.alias, row.value, row.footprint, row.brand, row.mpn,
-          spec(row.voltage, 'V'), spec(row.power, 'W'), spec(row.current, 'A'), spec(row.tolerance, '%'),
-          spec(row.load_cap, 'pF'),
-          row.lcsc, row.location, row.cls, row.sub, row.color, row.dielectric].join(' ').normalize('NFKC').toLowerCase();
-        return row.qty >= minQuantity && terms.every(term => text.includes(term));
-      }).sort((a, b) => b.qty - a.qty);
+    { ...inventoryFilter.shape, limit: z.number().int().min(1).max(100).default(20), offset },
+    async ({ limit, offset, ...filter }) => {
+      const matches = await searchStock(filter);
       return { content: [{ type: 'text', text: JSON.stringify({
         total: matches.length, items: matches.slice(offset, offset + limit),
       }) }] };
     });
+  if (inventoryConfigured()) server.tool('inventory_devices',
+    '优先从库存选型。按条件筛选后，仅用立创料号查询 EDA，返回可供 device_get 和 sch_place_device 使用的器件标识。请核对引脚。',
+    { ...inventoryFilter.shape, minQuantity: z.number().int().positive().safe().default(1),
+      limit: z.number().int().min(1).max(5).default(3), offset, libraryUuid: name.optional() },
+    async ({ offset, limit, libraryUuid, minQuantity, ...filter }) => bridge.withinSession(async () => {
+      if (!filter.keyword && !filter.nominal) throw new Error('请提供库存关键词或标称值');
+      const matches = await searchStock({ ...filter, minQuantity: 1 });
+      const lookup = stockByCode(matches);
+      const codes = [...new Set(matches.map(row => lcscCode(row.lcsc)).filter(Boolean))]
+        .map(code => ({ code, available: lookup('LCSC', code)! }))
+        .filter(row => row.available >= minQuantity).sort((a, b) => b.available - a.available);
+      const rows = [];
+      for (const { code, available } of codes.slice(offset, offset + limit)) {
+        const found = await bridge.command('device_search', { keyword: code, libraryUuid, limit: 50, page: 1 });
+        const entries = supplierFields.extend({ uuid: name, libraryUuid: name, name: z.string(),
+          symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
+        const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
+          deviceCode(entry) === code)
+          .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
+        rows.push({ code, available, devices });
+      }
+      return { content: [{ type: 'text', text: JSON.stringify({ total: codes.length,
+        nextOffset: offset + limit < codes.length ? offset + limit : null,
+        uncodedBatches: matches.filter(row => !lcscCode(row.lcsc)).length, rows }) }] };
+    }));
   function tool(action: string, description: string, schema: z.ZodRawShape) {
     server.tool(action, description, schema, async params => ({
       content: [{ type: 'text' as const, text: JSON.stringify(await bridge.command(action, params)) }],
@@ -58,10 +109,9 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     ]);
     if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
     const lookup = stockByCode(stock);
-    const rows = z.object({ properties: z.record(z.unknown()).nullish() }).passthrough().array().parse(devices);
+    const rows = supplierFields.passthrough().array().parse(devices);
     const ranked = rows.map(row => {
-      const props = row.properties;
-      const available = lookup(String(props?.Supplier ?? ''), String(props?.['Supplier Part'] ?? ''));
+      const available = lookup('LCSC', deviceCode(row));
       return { ...row, inventory: available === undefined ? null :
         { available, required: quantity, sufficient: available >= quantity } };
     }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0));

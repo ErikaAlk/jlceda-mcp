@@ -190,7 +190,7 @@ export const designCommands: Record<string, (p: Params) => Promise<unknown>> = {
       p.keyword, p.libraryUuid, undefined, undefined, p.limit, p.page);
     return found.map(d => ({ name: d.name, uuid: d.uuid, libraryUuid: d.libraryUuid,
       symbol: d.symbol, footprint: d.footprint, model3D: d.model3D, description: d.description,
-      properties: d.otherProperty }));
+      supplier: d.supplier, supplierId: d.supplierId, properties: d.otherProperty }));
   },
   device_get: async p => requireValue(await edaApi().lib_Device.get(p.device.uuid, p.device.libraryUuid), '未找到器件'),
   sch_place_device: place,
