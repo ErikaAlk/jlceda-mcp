@@ -28,24 +28,6 @@ npm run build:all
 
 绑定命令行会话后，焊盘、走线、丝印和手焊空间的只读查询在一次调用内完成，并在读取前后核对工程和 PCB。指定 `documentUuid` 可避免查到其他板子。
 
-`pcb_create_component` 可指定 `documentUuid`，放置后按图元编号读取安装面、位置、角度和封装。放置失败或结果不确定时先检查目标 PCB，避免重复放置。直接在 PCB 上放置的器件需另查原理图同步和网络连接。
-
-`pcb_batch_move` 在清单外填写 `documentUuid`。写入前检查全组位号、重复项、坐标和锁定状态。逐件移动后读回实际位置，见 `placements`。执行途中发生错误会停止，已移动的元件保留当前位置。重新读取画布后再处理剩余元件。
-
-`pcb_select_component` 按位号替换选区。`pcb_get_selection` 返回当前 PCB 选区的图元编号、类型、锁定状态和可用的位号、网络及图层。锁定状态为 null 时无法确认是否允许编辑。
-
-确认删除范围后，向 `pcb_delete_selected` 传入选区的 `documentUuid`，把完整 `primitiveIds` 填入 `expectedIds`。仅处理同类型、未锁定且支持独立删除的图元。选区变化时停止。删除后检查 `deletedIds` 和相关连接，移除器件会同时移除附属焊盘和标注。
-
-先用相同参数调用 `pcb_preview_batch_move`。逐件检查 `locked`、`unchanged` 以及各焊盘的 `connections`。预览列出 EDA 返回的连接图元，包含横穿焊盘的线段。另查目标位置间距和铺铜。已布线的器件先用 `pcb_preview_relocation` 复核断线清单。
-
-预览未发现锁定或连接风险时，将返回的 `expectedMoves` 与 `documentUuid` 原样传给 `pcb_batch_move`。执行前重新核对元件编号、安装面、起点、目标和焊盘连接。预览返回 null 时先处理需要复核的元件。
-
-`pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
-
-指定 `nets` 时，`netsWithoutSegments` 列出在所选层没有匹配直线的网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。
-
-用 `netWidths` 为不同网络设置各自的最小线宽，按完整网络名匹配。每项包含 `net` 和 `minWidth`，优先于通用 `minWidth`。指定 `nets` 时须包含全部设定门限的网络。省略 `nets` 时统计所选层的全部网络，也会列出没有匹配直线的指定网络。只有设置了门限的线段才计入 `checkedSegments`。门限按项目设计要求填写。
-
 长参数会在启动命令前连同程序路径和转义字符检查长度。位号移动清单超过命令行限制时，减小 `maxMoves` 重新预览。完成一批后重新读取画布，再规划下一批。
 
 **扩展模式** 适用于 3.2.166 等使用 WebSocket 桥接的窗口。
@@ -226,6 +208,12 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 走线查询
 
+`pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
+
+用 `netWidths` 按完整网络名填写各网络的 `net` 和 `minWidth`，优先于通用门限。若设置了 `nets`，其中须包含全部设定门限的网络。省略 `nets` 时统计所选层的全部网络。仅设置了门限的线段计入 `checkedSegments`。
+
+`netsWithoutSegments` 列出在所选层没有匹配直线的指定网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。
+
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。
 
 ### 丝印检查与避让
@@ -323,6 +311,20 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 
 删除前会逐个核对图元类型。即使 EDA 返回删除失败，工具也会核对画布并列出仍存在的目标 ID。
 
+### 放置和批量移动元件
+
+`pcb_create_component` 可指定 `documentUuid`，放置后按图元编号读取安装面、位置、角度和封装。结果不确定时先检查目标 PCB，避免重复放置。直接在 PCB 上放置的器件需另查原理图同步和网络连接。
+
+1. 向 `pcb_preview_batch_move` 传入 `documentUuid` 和 `moves`。逐件检查 `locked`、`unchanged` 以及各焊盘的 `connections`。连接清单包含横穿焊盘的线段。另查目标位置间距和铺铜。
+2. `expectedMoves` 为 null 时先处理需要复核的元件。已布线的器件用 `pcb_preview_relocation` 单独核对断线清单。
+3. 将有效的 `expectedMoves`、`documentUuid` 和原移动清单传给 `pcb_batch_move`。执行前重新核对元件编号、安装面、起点、目标和焊盘连接。逐件移动后读回实际位置，见 `placements`。执行中断时已移动的元件保留当前位置，重新读取画布后再处理剩余元件。
+
+### 选中和删除图元
+
+`pcb_select_component` 按位号替换选区。`pcb_get_selection` 返回图元编号、类型、锁定状态和可用的位号、网络及图层。锁定状态为 null 时无法确认是否允许编辑。
+
+确认删除范围后，向 `pcb_delete_selected` 传入选区的 `documentUuid`，把完整 `primitiveIds` 填入 `expectedIds`。仅处理同类型、未锁定且支持独立删除的图元。选区变化时停止。删除后检查 `deletedIds` 和相关连接，移除器件会同时移除附属焊盘和标注。
+
 ### 预览 PCB 元件搬迁
 
 扩展模式请先更新同一版本的扩展包。新版服务使用带文档检查的搬迁命令，旧扩展会拒绝执行。4.1 命令行模式直接使用构建后的命令。
@@ -338,12 +340,15 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 | 组 | 工具 |
 |---|---|
 | 读状态 | `pcb_get_state` `pcb_get_pads` `pcb_get_tracks` `pcb_get_net_primitives` `pcb_get_board_info` `pcb_get_silkscreens` `pcb_screenshot` |
-| 元件 | `pcb_move_component` `pcb_relocate_component`（自动断线）`pcb_batch_move` `pcb_select_component` `pcb_create_component` `pcb_delete_selected` |
+| [库存与选型](#连接库存管家) | `inventory_search` `inventory_devices` `inventory_bom`（配置库存后启用） |
+| [元件](#放置和批量移动元件) | `pcb_create_component` `pcb_move_component` `pcb_preview_batch_move` `pcb_batch_move` `pcb_preview_relocation` `pcb_relocate_component`（自动断线） |
+| [选区](#选中和删除图元) | `pcb_select_component` `pcb_get_selection` `pcb_delete_selected` |
+| [手焊与接线](#手焊插装检查) | `pcb_review_insertion` `pcb_review_solder_access` `pcb_review_connector_access` |
 | 布线 | `pcb_route_track` `pcb_create_via` `pcb_delete_tracks` `pcb_delete_via` |
 | 铜箔 | `pcb_create_copper_pour` `pcb_create_keepout` `pcb_delete_pour` `pcb_delete_keepout` |
 | 规则 | `pcb_create_diff_pair` `pcb_create_equal_length` + 各自的 list / delete |
-| 丝印 | `pcb_review_silkscreen`（检查位号、字号、笔画与冲突） `pcb_move_silkscreen`（按 ID 移动） `pcb_auto_silkscreen`（自动避让位号） |
-| 检查 | `pcb_run_drc` `sch_run_drc` |
+| [丝印](#丝印检查与避让) | `pcb_review_silkscreen` `pcb_review_pin_labels` `pcb_move_silkscreen` `pcb_preview_silkscreen` `pcb_auto_silkscreen` |
+| 检查 | `pcb_run_drc` `sch_run_drc` `pcb_verify_nets` `pcb_route_stats` [`pcb_review_gerber`](#核对制造文件) |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
 | [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
 | 原理图 | `sch_get_state`（元件+网络，可按位号过滤）`sch_get_netlist`（连接关系，可按网络/位号点查）`pcb_open_document` |
@@ -417,6 +422,12 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+手焊与接线检查支持核对成品孔、针距、排距、焊脚伸出量、首脚方向、烙铁接触空间和插头遮挡。丝印可逐脚检查，按预览清单移动位号，并在 Gerber 中复核阻焊开窗、板边、钻孔和阻焊桥。
+
+库存支持按精确封装和标称值选型，列出缺少料号、绑定或封装的批次，并单列冲突批次。PCB 走线统计可分别指定各网络的线宽门限。
+
+批量移动支持预览已连接的图元并核对实际位置。`pcb_delete_selected` 需要提供 `documentUuid` 和 `expectedIds`，请先用 `pcb_get_selection` 读取目标选区。
 
 新增 `inventory_devices`，按现有库存查找可用于原理图的器件。
 器件搜索同时核对供应商和料号的顶层字段与属性字段，信息有冲突时不关联库存。
