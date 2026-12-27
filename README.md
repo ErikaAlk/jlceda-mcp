@@ -116,7 +116,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 `inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。相同名称仍需按实物核对尺寸、脚序和手焊空间。
 
-`device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页，数量相同时保留原顺序。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录时 `inventory` 为 `null`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
+`device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录或同料号在库批次规格冲突时 `inventory` 为 `null`，冲突原因见 `stockConflicts`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
 
 用 `inventory_bom` 核对当前工程，或传入 `netlist` 离线网表 JSON 原文。例如 `{"boards":5,"issuesOnly":true}` 检查五块板。工具排除明确标为不安装或不加入 BOM 的元件，合并同一立创料号后计算已确认的缺料数量 `confirmedShortage`。无法匹配的需求单列为 `uncheckedQuantity`，这些行的库存和缺口均为 `null`，需要按规格人工核对。查询不会预留或扣减库存。
 

@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { batchIdentity, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey } from '../inventory.js';
+import { batchIdentity, conflictingBatchesByCode, expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, stockKey } from '../inventory.js';
 import { searchModels, searchNominal } from '../stock-candidates.js';
 import { isLcsc, lcscCode } from '../lcsc.js';
 
@@ -137,6 +137,7 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     ]);
     if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
     const lookup = stockByCode(stock.items);
+    const conflicts = conflictingBatchesByCode(stock.items);
     const rows = supplierFields.passthrough().array().parse(devices);
     const models = stock.corePath ? await searchModels(stock.corePath, stock.items, rows.map(({ properties }) => ({
       mpn: String(properties?.['Manufacturer Part'] ?? ''), footprint: String(properties?.['Supplier Footprint'] ?? ''),
@@ -144,10 +145,12 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
       comment: String(properties?.['LCSC Part Name'] ?? ''),
     }))) : undefined;
     const ranked = rows.map((row, index) => {
-      const available = lookup('LCSC', deviceCode(row));
+      const code = deviceCode(row);
+      const stockConflicts = conflicts.get(code);
+      const available = stockConflicts ? undefined : lookup('LCSC', code);
       const batches = models?.[index];
       return { ...row, modelCandidate: batches?.length ? { batches, review: '请核对品牌、封装、参数和引脚' } : null,
-        inventory: available === undefined ? null :
+        stockConflicts, inventory: available === undefined ? null :
         { available, required: quantity, sufficient: available >= quantity } };
     }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0)
       || Number(!!b.modelCandidate) - Number(!!a.modelCandidate));
