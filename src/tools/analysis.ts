@@ -146,7 +146,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           required: args.boards, available: null, shortage: null })),
         ...checked.filter(row => row.shortage === 0),
       ];
-      const revision = inventoryRevision([args.boards, excluded, rows, !!suggestions], args.expectedRevision,
+      const revision = inventoryRevision([args.boards, excluded, rows, checked.map(row => groups.get(row.part)!.specs), !!suggestions], args.expectedRevision,
         '备料结果已变化，请从第一页重新查询，并核对工程、库存及板数');
       const required = (parts.length - excluded) * args.boards;
       const confirmedPickQuantity = checked.reduce((total, row) =>
@@ -174,7 +174,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
             const required = afterCandidates(index);
             const picked = Math.min(available, required);
             available -= picked;
-            return required > picked ? [{ designator: demands[index].designator, quantity: required - picked }] : [];
+            const { designator, mpn, footprint, value, comment } = demands[index];
+            return required > picked ? [{ designator, mpn, footprint, value, comment, quantity: required - picked }] : [];
           });
           const quantity = targets.reduce((sum, target) => sum + target.quantity, 0);
           return quantity ? [{ part: row.part, designators: targets.map(t => t.designator), targets, quantity, confirmed: true }] : [];
