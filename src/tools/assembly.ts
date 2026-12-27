@@ -73,6 +73,10 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     documentUuid: name, designator: name.describe('端子或排针位号'),
     padNumbers: z.array(name).min(1).optional().describe('相同截面的引脚编号，省略时逐项检查全部焊盘'),
     rowPitchMm: size.optional().describe('每排相邻引脚的标称间距，单排按顺序提供至少两个连续的 padNumbers'),
+    rowDirection: z.object({
+      angleDeg: z.number().finite().describe('从 PCB 顶面看，首排首脚指向末脚的角度，+X 为 0°，逆时针为正'),
+      toleranceDeg: allowance.max(90).describe('允许的最大方向偏差，单位为度'),
+    }).optional().describe('根据安装图核对排针朝向，需填写 rowPitchMm'),
     grid: z.object({
       rows: z.array(z.array(name).min(2)).min(2).describe('按物理次序列出等长各排，同一列的脚号放在相同位置'),
       spacingMm: size.describe('相邻两排中心线间距 (mm)'),
@@ -88,6 +92,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     projection: projection.optional().describe('核对本组引脚伸出量，按实际安装状态填写'),
   }, async args => {
     const { documentUuid, designator, grid, pin, rowPitchMm } = args;
+    if (args.rowDirection && !rowPitchMm) throw new Error('核对排针朝向需要指定 rowPitchMm 和引脚顺序');
     if (grid && (!rowPitchMm || args.padNumbers)) throw new Error('多排检查需要 rowPitchMm 和 grid，请省略 padNumbers');
     if (grid && grid.rows.some(row => row.length !== grid.rows[0].length)) throw new Error('矩形阵列各排的引脚数量必须相同');
     const padNumbers = grid ? grid.rows.flat() : args.padNumbers;
@@ -112,6 +117,13 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     const dx = last.x - first.x, dy = last.y - first.y;
     const span = Math.hypot(dx, dy);
     if (rowPitchMm && !span) throw new Error('首尾焊盘重合，无法确定引脚排列方向');
+    const angleDeg = Math.atan2(dy, dx) * 180 / Math.PI;
+    const delta = args.rowDirection ? Math.abs(angleDeg - args.rowDirection.angleDeg % 360) % 360 : 0;
+    const deviationDeg = Math.min(delta, 360 - delta);
+    const rowDirection = args.rowDirection && {
+      expectedDeg: args.rowDirection.angleDeg, toleranceDeg: args.rowDirection.toleranceDeg,
+      measuredDeg: angleDeg, deviationDeg, matches: deviationDeg <= args.rowDirection.toleranceDeg + 1e-10,
+    };
     const rowGeometry = !grid && rowPitchMm ? {
       rowPitchMm, padSpanMm: span * 0.0254, pinSpanMm: (selected.length - 1) * rowPitchMm,
       adjacentMm: selected.slice(1).map((p, i) => Math.hypot(p.x - selected[i].x, p.y - selected[i].y) * 0.0254),
@@ -134,6 +146,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
       const pad = { primitiveId, padNumber, net };
       if (!hole) return { ...pad, reasons: ['无钻孔，请核对是否为贴片焊盘'] };
       if (orientationMatches === false) reasons.push('排布方向与图纸不符，请核对观察面和镜像脚序');
+      if (rowDirection && !rowDirection.matches) reasons.push('首排方向与安装图不符，请核对首脚和出线方向');
       if (leadProjection) reasons.push(...leadProjection.reasons);
       if (!hole.metallization) reasons.push('非金属化孔，请核对用途和电气连接');
       if (hole.shape !== 'ROUND') return { ...pad, reasons: [...reasons, '槽孔需要按长轴、短轴和方向单独核对'] };
@@ -154,7 +167,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
         rowOffsetMm, holeOffsetMm, requiredHoleMm: requiredHoleMm + extra };
     });
     const result = { projectUuid: data.projectUuid, documentUuid, designator, pinDiameterMm, requiredHoleMm,
-      rows, rowGeometry, gridGeometry, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
+      rows, rowGeometry, gridGeometry, rowDirection, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
       uncheckedPads: data.pads.filter(p => !selected.includes(p)).map(p => p.padNumber),
       note: (grid && !orientation ? '未提供图纸方向，尚未检查镜像脚序。' : '') +
         (grid ? '按首排方向与对角中心估算矩形阵列，孔偏移按最不利方向计入。' :

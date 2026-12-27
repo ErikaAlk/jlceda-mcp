@@ -187,6 +187,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 按独立图纸填写 `grid.orientation`。例如 `{"view":"top","nextRow":"left"}` 表示从板顶观察，沿第一排给定的脚号顺序看，第二排位于左侧。从板底观察时使用 `bottom` 并按该视角确定左右。`orientationMatches` 为 null 时尚未检查镜像。旋转 180° 不会改变左右关系，仍需核对首脚、键位、出线方向与网络。
 
+单排和多排均可用 `rowDirection` 检查装反。按安装图填写首排首脚到末脚的 `angleDeg` 和允许偏差 `toleranceDeg`。角度统一采用 PCB 顶视坐标，正 X 轴为 0°，逆时针为正，底面器件也先换算成顶视角度。结果给出最小角度差 `deviationDeg`。
+
 按有效脚长和截面分组，传入 `projection` 核对焊脚伸出量。`lead` 为从安装侧板面到脚尖的长度，需扣除垫高，`board` 为成品板厚，`allowed` 为满足手焊和背面空间要求的伸出范围。三项均用 `{min, max}` 给出毫米上下限。`leadProjection` 用最短脚减最厚板、最长脚减最薄板，分别检查能否露出足够长度、是否超出背面空间。另查焊点高度和剪脚工具空间。
 
 ### 手焊工具空间
