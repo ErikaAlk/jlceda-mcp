@@ -102,6 +102,10 @@ const HANDLERS: Record<string, Handler> = {
   delete_selected: () => deleteSelected(),
   create_pcb_component: (p) => createPcbComponent(p as any),
   route_track: (p) => routeTrack(p as any),
+  route_track_verified: (p) => {
+    if (typeof p.guard !== 'function') throw new Error('请先指定布线目标 PCB');
+    return routeTrack(p as any);
+  },
   delete_tracks: (p) => deleteTracks(p),
   create_via: (p) => createVia(p as any),
   delete_via: (p) => deleteVia(p),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
 
 export function registerComponentTools(server: any, bridge: BridgeLink) {
   const move = z.object({
@@ -14,17 +15,8 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
       expectedComponentId: z.string().trim().min(1).optional().describe('预览返回的 componentId'),
       expectedTrackIds: z.array(z.string().trim().min(1)).optional().describe('预览中 affectedTracks 的全部 id，变化时停止'),
     }) : move;
-    server.tool(name, description, schema.shape, ({ documentUuid, ...params }: z.infer<typeof schema>) =>
-      bridge.withinSession(async () => {
-        const context = await bridge.command('design_context') as {
-          projectUuid: string; document?: { uuid: string; documentType: number };
-        };
-        if (context.document?.documentType !== 3) throw new Error('请打开目标 PCB');
-        if (documentUuid && context.document.uuid !== documentUuid) throw new Error('当前文档与指定 PCB 不符');
-        const target = { projectUuid: context.projectUuid, documentUuid: context.document.uuid };
-        const data = z.record(z.unknown()).parse(await bridge.command('pcb_agent_checked', { ...target, action, params }));
-        return { content: [{ type: 'text', text: JSON.stringify({ ...data, ...target }) }] };
-      }));
+    server.tool(name, description, schema.shape, (params: z.infer<typeof schema>) =>
+      checkedPcbCommand(bridge, action, params));
   }
   componentTool('pcb_move_component', '移动元件到指定坐标 (mil)', 'move_component');
   componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');

@@ -1,16 +1,15 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
 
 export function registerRoutingTools(server: any, bridge: BridgeLink) {
   server.tool('pcb_route_track', '画走线', {
+    documentUuid: z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB'),
     net: z.string().describe('网络名称'),
     points: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })).min(2).describe('走线路径点 (mil)'),
     layer: z.number().int().positive().describe('层号 (1=顶层, 2=底层)'),
     width: z.number().finite().positive().describe('线宽 (mil)'),
-  }, async ({ net, points, layer, width }: { net: string; points: { x: number; y: number }[]; layer: number; width: number }) => {
-    const data = await bridge.command('route_track', { net, points, layer, width });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'route_track_verified', params));
 
   server.tool('pcb_create_via', '创建过孔', {
     net: z.string().describe('网络名称'),
