@@ -111,7 +111,7 @@ export async function relocateComponent(params: {
   x: number;
   y: number;
   rotation?: number;
-}): Promise<any> {
+}, preview = false): Promise<any> {
   const move = readComponentMove(params);
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.getAllPinsByPrimitiveId) {
@@ -121,7 +121,8 @@ export async function relocateComponent(params: {
     throw new Error('这版 嘉立创EDA 不支持删除走线');
   }
   const { id: targetId, row: targetRow } = await findComponentRow(params.designator);
-  if (targetRow.getState_PrimitiveLock()) throw new Error(`元件被锁定：${params.designator}`);
+  const componentLocked = targetRow.getState_PrimitiveLock();
+  if (componentLocked && !preview) throw new Error(`元件被锁定：${params.designator}`);
 
   // 元件一个焊盘都没有时 EDA 返回 undefined
   const pins: IPCB_PrimitiveComponentPad[] =
@@ -161,6 +162,21 @@ export async function relocateComponent(params: {
 
   const tracks = [...lines.values(), ...arcs.values()];
   const locked = tracks.filter((t) => t.getState_PrimitiveLock()).map((t) => t.getState_PrimitiveId());
+  const uniqueNets = Array.from(
+    new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
+  );
+  if (preview) {
+    if (params.guard) await params.guard();
+    return {
+      designator: params.designator, componentId: targetId,
+      from: { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() },
+      to: { ...move, rotation: move.rotation ?? targetRow.getState_Rotation() },
+      componentLocked, lockedTracks: locked, canMove: !componentLocked && locked.length === 0,
+      affectedTracks: tracks.map(track => ({ id: track.getState_PrimitiveId(),
+        type: track.getState_PrimitiveType(), net: track.getState_Net(), layer: track.getState_Layer() })),
+      netsToReroute: uniqueNets,
+    };
+  }
   if (locked.length > 0) {
     throw new Error(
       `连到 ${params.designator} 焊盘上的走线被锁定：${locked.join('、')}。解锁之后再搬，这次没有删任何走线，元件也没动`,
@@ -177,9 +193,6 @@ export async function relocateComponent(params: {
     await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
   }
   const deletedTracks = tracks.map((t) => t.getState_PrimitiveId());
-  const uniqueNets = Array.from(
-    new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
-  );
 
   return {
     moved: params.designator,

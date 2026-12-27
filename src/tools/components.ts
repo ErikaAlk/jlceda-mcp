@@ -14,7 +14,15 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
     return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
   });
 
-  server.tool('pcb_relocate_component', '安全搬迁元件（自动断开走线）', {
+  server.tool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况。坐标单位 mil，不检查目标间距。', {
+    designator: z.string().trim().min(1), x: z.number().finite(), y: z.number().finite(),
+    rotation: z.number().finite().optional(),
+  }, async (params: Record<string, unknown>) => {
+    const data = await bridge.command('preview_relocation', params);
+    return { content: [{ type: 'text', text: JSON.stringify(data) }] };
+  });
+
+  server.tool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议先用 pcb_preview_relocation 预览', {
     designator: z.string().describe('元件位号'),
     x: z.number().describe('X 坐标 (mil)'),
     y: z.number().describe('Y 坐标 (mil)'),
