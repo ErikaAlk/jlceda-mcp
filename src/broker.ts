@@ -19,6 +19,8 @@ import {
   type EdaPeerInfo,
 } from './protocol.js';
 
+export const COMMAND_TIMEOUT_MS = 60_000;
+
 export interface BrokerOptions {
   port: number;
   /** 日志出口。mcp-server 内嵌时必须走 stderr —— stdout 是 MCP 的协议通道，写进去会污染。 */
@@ -93,7 +95,7 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
     });
 
     const peers = new Set<Peer>();
-    const pending = new Map<string, { origin: Peer; target: Peer }>();
+    const pending = new Map<string, { origin: Peer; target: Peer; expires: number }>();
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let settled = false;
 
@@ -131,6 +133,12 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
 
       heartbeat = setInterval(() => {
         const now = Date.now();
+        for (const [id, { origin, expires }] of pending) {
+          if (now < expires) continue;
+          pending.delete(id);
+          send(origin, { v: PROTOCOL_VERSION, t: 'res', id, ok: false,
+            error: '等待 EDA 响应超时。操作可能仍在执行，请先核对画布。' });
+        }
         for (const peer of peers) {
           // 只对 EDA 端做存活探测。EDA 的 sys_WebSocket 没有 close/error 回调，
           // 半死连接只能靠这个心跳发现；mcp 端是 node，socket 断了立刻有 close 事件。
@@ -225,7 +233,7 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
               send(peer, { v: PROTOCOL_VERSION, t: 'res', id: msg.id, ok: false, error: '命令 ID 正在使用' });
               return;
             }
-            pending.set(msg.id, { origin: peer, target: eda });
+            pending.set(msg.id, { origin: peer, target: eda, expires: Date.now() + COMMAND_TIMEOUT_MS });
             send(eda, { v: PROTOCOL_VERSION, t: 'cmd', id: msg.id, action: msg.action, params: msg.params ?? {} });
             return;
           }

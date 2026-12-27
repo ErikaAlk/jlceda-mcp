@@ -10,7 +10,7 @@
 import WebSocket from 'ws';
 import { invoke, sessions } from './session.js';
 import { randomUUID } from 'node:crypto';
-import { startBroker, type BrokerHandle } from './broker.js';
+import { COMMAND_TIMEOUT_MS, startBroker, type BrokerHandle } from './broker.js';
 import {
   PROTOCOL_VERSION,
   parseMessage,
@@ -19,12 +19,12 @@ import {
   type EdaPeerInfo,
 } from './protocol.js';
 
-const COMMAND_TIMEOUT_MS = 60_000;
 const RECONNECT_DELAY_MS = 1_500;
 /** 当 broker 的那个会话退出后，多久尝试一次接管 */
 const ELECTION_RETRY_MS = 5_000;
 
 interface Pending {
+  socket: WebSocket;
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
@@ -111,11 +111,11 @@ export class BridgeLink {
         reject(
           new Error(
             `命令 '${action}' 等了 ${COMMAND_TIMEOUT_MS / 1000} 秒没有结果。` +
-              `EDA 那边可能正卡在一个大操作上，或者扩展中途断开了。`,
+              `操作可能仍在执行，请先核对画布，避免重复写入。`,
           ),
         );
       }, COMMAND_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer, action });
+      this.pending.set(id, { socket: ws, resolve, reject, timer, action });
       try {
         ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'cmd', id, action, params }));
       } catch (err) {
@@ -132,6 +132,7 @@ export class BridgeLink {
     if (this.electionTimer) clearInterval(this.electionTimer);
     this.ws?.close();
     this.ws = null;
+    this.edaInfo = null;
     await this.broker?.close();
     this.broker = null;
   }
@@ -203,6 +204,7 @@ export class BridgeLink {
           return;
         }
         this.ws = ws;
+        this.edaInfo = null;
         ws.send(
           JSON.stringify({
             v: PROTOCOL_VERSION,
@@ -215,7 +217,7 @@ export class BridgeLink {
         resolve();
       });
 
-      ws.on('message', (raw: Buffer | string) => this.handleMessage(raw.toString()));
+      ws.on('message', (raw: Buffer | string) => this.handleMessage(ws, raw.toString()));
 
       ws.on('error', (err) => {
         if (!settled) {
@@ -225,13 +227,15 @@ export class BridgeLink {
       });
 
       ws.on('close', () => {
-        if (this.ws === ws) this.ws = null;
-        this.edaInfo = null;
         for (const [id, p] of this.pending) {
+          if (p.socket !== ws) continue;
           clearTimeout(p.timer);
           p.reject(new Error(`命令 '${p.action}' 执行途中与 broker 的连接断开了。`));
           this.pending.delete(id);
         }
+        if (this.ws && this.ws !== ws) return;
+        this.ws = null;
+        this.edaInfo = null;
         this.scheduleReconnect();
       });
     });
@@ -246,18 +250,18 @@ export class BridgeLink {
     this.reconnectTimer.unref?.();
   }
 
-  private handleMessage(raw: string): void {
+  private handleMessage(socket: WebSocket, raw: string): void {
     const msg = parseMessage(raw);
     if (!msg) return;
 
     if (msg.t === 'state') {
-      this.edaInfo = msg.eda;
+      if (this.ws === socket) this.edaInfo = msg.eda;
       return;
     }
 
     if (msg.t === 'res') {
       const p = this.pending.get(msg.id);
-      if (!p) return;
+      if (p?.socket !== socket) return;
       clearTimeout(p.timer);
       this.pending.delete(msg.id);
       if (msg.ok) p.resolve(msg.data);
