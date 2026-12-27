@@ -2,29 +2,33 @@ import { z } from 'zod';
 import { BridgeLink } from '../link.js';
 
 export function registerComponentTools(server: any, bridge: BridgeLink) {
-  server.tool('pcb_move_component', '移动元件到指定坐标 (mil)', {
-    designator: z.string().describe('元件位号，如 U1, R1'),
-    x: z.number().describe('X 坐标 (mil)'),
-    y: z.number().describe('Y 坐标 (mil)'),
-    rotation: z.number().optional().describe('旋转角度'),
-  }, async ({ designator, x, y, rotation }: { designator: string; x: number; y: number; rotation?: number }) => {
-    const params: Record<string, unknown> = { designator, x, y };
-    if (rotation !== undefined) params.rotation = rotation;
-    const data = await bridge.command('move_component', params);
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
+  const move = z.object({
+    designator: z.string().trim().min(1).describe('元件位号，如 U1, R1'),
+    x: z.number().finite().describe('X 坐标 (mil)'),
+    y: z.number().finite().describe('Y 坐标 (mil)'),
+    rotation: z.number().finite().optional().describe('旋转角度'),
+    documentUuid: z.string().trim().min(1).optional().describe('指定预览时的 PCB 文档，省略时使用当前 PCB'),
   });
-
-  server.tool('pcb_relocate_component', '安全搬迁元件（自动断开走线）', {
-    designator: z.string().describe('元件位号'),
-    x: z.number().describe('X 坐标 (mil)'),
-    y: z.number().describe('Y 坐标 (mil)'),
-    rotation: z.number().optional().describe('旋转角度'),
-  }, async ({ designator, x, y, rotation }: { designator: string; x: number; y: number; rotation?: number }) => {
-    const params: Record<string, unknown> = { designator, x, y };
-    if (rotation !== undefined) params.rotation = rotation;
-    const data = await bridge.command('relocate_component', params);
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  function componentTool(name: string, description: string, action: string) {
+    const schema = action === 'relocate_component_verified' ? move.extend({
+      expectedComponentId: z.string().trim().min(1).optional().describe('预览返回的 componentId'),
+      expectedTrackIds: z.array(z.string().trim().min(1)).optional().describe('预览中 affectedTracks 的全部 id，变化时停止'),
+    }) : move;
+    server.tool(name, description, schema.shape, ({ documentUuid, ...params }: z.infer<typeof schema>) =>
+      bridge.withinSession(async () => {
+        const context = await bridge.command('design_context') as {
+          projectUuid: string; document?: { uuid: string; documentType: number };
+        };
+        if (context.document?.documentType !== 3) throw new Error('请打开目标 PCB');
+        if (documentUuid && context.document.uuid !== documentUuid) throw new Error('当前文档与指定 PCB 不符');
+        const target = { projectUuid: context.projectUuid, documentUuid: context.document.uuid };
+        const data = z.record(z.unknown()).parse(await bridge.command('pcb_agent_checked', { ...target, action, params }));
+        return { content: [{ type: 'text', text: JSON.stringify({ ...data, ...target }) }] };
+      }));
+  }
+  componentTool('pcb_move_component', '移动元件到指定坐标 (mil)', 'move_component');
+  componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');
+  componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_verified');
 
   server.tool('pcb_batch_move', '批量移动多个元件', {
     moves: z.array(z.object({

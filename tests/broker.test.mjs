@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
-import { once } from 'node:events';
+import { once, on } from 'node:events';
 import { startBroker } from '../dist/broker.js';
 import { BridgeLink } from '../dist/link.js';
 import { PROTOCOL_VERSION, wsUrl } from '../dist/protocol.js';
@@ -49,6 +49,42 @@ async function waitFor(predicate, timeoutMs = 3000) {
   return false;
 }
 
+async function nextCommand(ws) {
+  for await (const [raw] of on(ws, 'message')) {
+    const msg = JSON.parse(raw);
+    if (msg.t !== 'ping') return msg;
+  }
+}
+
+test('旧连接延迟关闭不会中断重连后的命令', { timeout: 5000 }, async t => {
+  const port = takePort();
+  process.env.JLC_BRIDGE_PORT = String(port);
+  const link = new BridgeLink();
+  t.after(() => link.close());
+  await link.selectSession(null);
+  await link.ensureConnected();
+  const target = new WebSocket(wsUrl(port));
+  await once(target, 'open');
+  target.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'hello', role: 'eda' }));
+  await once(target, 'message');
+  const old = link.ws;
+  old.pause();
+  old.close();
+  const received = nextCommand(target);
+  const pending = Promise.allSettled([link.command('ping')]);
+  assert.equal((await received).t, 'cmd');
+  assert.notEqual(link.ws, old);
+  const closed = once(old, 'close');
+  old.resume();
+  await closed;
+  assert.equal(link.status().pendingCommands, 1);
+  assert.ok(link.status().eda);
+  target.close();
+  const [outcome] = await pending;
+  assert.equal(outcome.status, 'rejected');
+  assert.match(outcome.reason.message, /嘉立创EDA/);
+});
+
 test('关闭空闲连接不会中断其他窗口的命令', { timeout: 5000 }, async t => {
   const port = takePort();
   const broker = await startBroker({ port });
@@ -63,9 +99,9 @@ test('关闭空闲连接不会中断其他窗口的命令', { timeout: 5000 }, a
   const target = await connect('eda');
   const idle = await connect('eda');
   const client = await connect('mcp');
-  const received = once(target, 'message');
+  const received = nextCommand(target);
   client.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'cmd', action: 'ping', params: {}, id: 'pending' }));
-  assert.equal(JSON.parse((await received)[0]).id, 'pending');
+  assert.equal((await received).id, 'pending');
   const update = once(client, 'message');
   idle.close();
   assert.equal(JSON.parse((await update)[0]).t, 'state');

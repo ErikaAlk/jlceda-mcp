@@ -23,13 +23,15 @@ type ComponentMove = { x: number; y: number; rotation?: number };
 async function findComponentRow(
   designator: string,
 ): Promise<{ id: string; row: IPCB_PrimitiveComponent }> {
+  if (!designator?.trim()) throw new Error('元件位号不能为空');
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.getAll) throw new Error('这版 嘉立创EDA 不支持查询元件');
   const rows: IPCB_PrimitiveComponent[] = await api.pcb_PrimitiveComponent.getAll();
-  for (const row of rows) {
-    if (row.getState_Designator() === designator) return { id: row.getState_PrimitiveId(), row };
-  }
-  throw new Error(`找不到元件：${designator}`);
+  const matches = rows.filter(row => row.getState_Designator() === designator);
+  if (!matches.length) throw new Error(`找不到元件：${designator}`);
+  if (matches.length > 1) throw new Error(`位号 ${designator} 对应 ${matches.length} 个元件，请先修正重复位号`);
+  const [row] = matches;
+  return { id: row.getState_PrimitiveId(), row };
 }
 
 /** setState_* 不检查参数：缺 x 时 EDA 只是不改 x，照样回成功；角度不是数时元件的角度会被写成 NaN */
@@ -106,12 +108,14 @@ export async function moveComponent(params: {
  * 移动失败时一条走线都还没删。
  */
 export async function relocateComponent(params: {
+  expectedComponentId?: string;
+  expectedTrackIds?: string[];
   guard?: () => Promise<unknown>;
   designator: string;
   x: number;
   y: number;
   rotation?: number;
-}): Promise<any> {
+}, preview = false): Promise<any> {
   const move = readComponentMove(params);
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.getAllPinsByPrimitiveId) {
@@ -121,7 +125,33 @@ export async function relocateComponent(params: {
     throw new Error('这版 嘉立创EDA 不支持删除走线');
   }
   const { id: targetId, row: targetRow } = await findComponentRow(params.designator);
-  if (targetRow.getState_PrimitiveLock()) throw new Error(`元件被锁定：${params.designator}`);
+  if (params.expectedComponentId !== undefined && params.expectedComponentId !== targetId) {
+    throw new Error('当前元件与预览的元件 ID 不符，请重新预览');
+  }
+  function verifyTracks(ids: string[]) {
+    const expected = params.expectedTrackIds;
+    if (expected === undefined) return;
+    const current = new Set(ids);
+    if (expected.length !== current.size || new Set(expected).size !== current.size ||
+        !expected.every(id => current.has(id))) {
+      throw new Error('受影响的走线与预览不符，请重新预览');
+    }
+  }
+  const componentLocked = targetRow.getState_PrimitiveLock();
+  const from = { x: targetRow.getState_X(), y: targetRow.getState_Y(), rotation: targetRow.getState_Rotation() };
+  const to = { ...move, rotation: move.rotation ?? from.rotation };
+  const delta = (from.rotation % 360) - (to.rotation % 360);
+  const unchanged = Math.abs(from.x - to.x) < 1e-7 && Math.abs(from.y - to.y) < 1e-7 &&
+    Math.abs(delta - 360 * Math.round(delta / 360)) < 1e-7;
+  if (unchanged) {
+    verifyTracks([]);
+    if (params.guard) await params.guard();
+    if (preview) return { designator: params.designator, componentId: targetId, from, to,
+      unchanged, componentLocked, lockedTracks: [], canMove: !componentLocked, affectedTracks: [], netsToReroute: [] };
+    return { moved: null, designator: params.designator, unchanged, ...from,
+      deletedTracks: [], deletedTrackCount: 0, netsToReroute: [] };
+  }
+  if (componentLocked && !preview) throw new Error(`元件被锁定：${params.designator}`);
 
   // 元件一个焊盘都没有时 EDA 返回 undefined
   const pins: IPCB_PrimitiveComponentPad[] =
@@ -160,7 +190,22 @@ export async function relocateComponent(params: {
   }
 
   const tracks = [...lines.values(), ...arcs.values()];
+  verifyTracks([...lines.keys(), ...arcs.keys()]);
   const locked = tracks.filter((t) => t.getState_PrimitiveLock()).map((t) => t.getState_PrimitiveId());
+  const uniqueNets = Array.from(
+    new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
+  );
+  if (preview) {
+    if (params.guard) await params.guard();
+    return {
+      designator: params.designator, componentId: targetId,
+      from, to, unchanged,
+      componentLocked, lockedTracks: locked, canMove: !componentLocked && locked.length === 0,
+      affectedTracks: tracks.map(track => ({ id: track.getState_PrimitiveId(),
+        type: track.getState_PrimitiveType(), net: track.getState_Net(), layer: track.getState_Layer() })),
+      netsToReroute: uniqueNets,
+    };
+  }
   if (locked.length > 0) {
     throw new Error(
       `连到 ${params.designator} 焊盘上的走线被锁定：${locked.join('、')}。解锁之后再搬，这次没有删任何走线，元件也没动`,
@@ -177,9 +222,6 @@ export async function relocateComponent(params: {
     await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
   }
   const deletedTracks = tracks.map((t) => t.getState_PrimitiveId());
-  const uniqueNets = Array.from(
-    new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
-  );
 
   return {
     moved: params.designator,
