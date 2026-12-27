@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { inventoryConfigured, readInventory, stockByCode } from '../inventory.js';
-import { lcscCode } from '../lcsc.js';
+import { isLcsc, lcscCode } from '../lcsc.js';
 
 const name = z.string().trim().min(1);
 const number = z.number().finite();
@@ -11,6 +11,16 @@ const endpoint = z.object({ designator: name, pin: name });
 const target = { documentUuid: name.describe('当前原理图页或 PCB 的 UUID，由 design_context 获取') };
 const device = z.object({ libraryUuid: name, uuid: name });
 const rotation = z.number().finite().default(0);
+const supplierFields = z.object({
+  supplier: z.string().nullish(), supplierId: z.string().nullish(), properties: z.record(z.unknown()).nullish(),
+});
+
+function deviceCode(row: z.infer<typeof supplierFields>) {
+  const suppliers = [row.supplier, row.properties?.Supplier].map(s => String(s ?? '').trim()).filter(Boolean);
+  const codes = [row.supplierId, row.properties?.['Supplier Part']].map(s => String(s ?? '').trim()).filter(Boolean).map(lcscCode);
+  if (!suppliers.length || !suppliers.every(isLcsc) || new Set(codes).size !== 1) return '';
+  return codes[0];
+}
 
 const inventoryFilter = z.object({
   keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
@@ -60,11 +70,10 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
       const rows = [];
       for (const { code, available } of codes.slice(offset, offset + limit)) {
         const found = await bridge.command('device_search', { keyword: code, libraryUuid, limit: 50, page: 1 });
-        const entries = z.object({ uuid: name, libraryUuid: name, name: z.string(),
-          properties: z.record(z.unknown()).nullish(), symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
+        const entries = supplierFields.extend({ uuid: name, libraryUuid: name, name: z.string(),
+          symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
         const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
-          lcscCode(String(entry.properties?.['Supplier Part'] ?? '')) === code &&
-          lookup(String(entry.properties?.Supplier ?? ''), code) !== undefined)
+          deviceCode(entry) === code)
           .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
         rows.push({ code, available, devices });
       }
@@ -92,10 +101,9 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     ]);
     if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
     const lookup = stockByCode(stock);
-    const rows = z.object({ properties: z.record(z.unknown()).nullish() }).passthrough().array().parse(devices);
+    const rows = supplierFields.passthrough().array().parse(devices);
     const ranked = rows.map(row => {
-      const props = row.properties;
-      const available = lookup(String(props?.Supplier ?? ''), String(props?.['Supplier Part'] ?? ''));
+      const available = lookup('LCSC', deviceCode(row));
       return { ...row, inventory: available === undefined ? null :
         { available, required: quantity, sufficient: available >= quantity } };
     }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0));

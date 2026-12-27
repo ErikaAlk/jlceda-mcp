@@ -3,7 +3,7 @@ import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { lcscCode } from './lcsc.js';
+import { isLcsc, lcscCode } from './lcsc.js';
 
 const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
 const config = z.object({
@@ -33,7 +33,7 @@ export function stockByCode(items: Stock[]) {
     quantities.set(code, total);
   }
   return (supplier: string, part: string) => {
-    if (!/^(LCSC|立创商城)$/i.test(supplier.trim())) return undefined;
+    if (!isLcsc(supplier)) return undefined;
     return quantities.get(lcscCode(part));
   };
 }
