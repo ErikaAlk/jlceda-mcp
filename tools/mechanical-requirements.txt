@@ -1,0 +1,8 @@
+cadquery==2.8.0
+shapely==2.2.0
+trimesh==5.2.6
+gmsh==5.0.0
+scikit-fem==13.0.0
+numpy==2.5.5
+scipy==1.18.1
+vtk==9.6.2
