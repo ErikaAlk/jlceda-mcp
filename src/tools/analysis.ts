@@ -439,15 +439,16 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       length += distance;
       segments++;
       g.segments++;
-      g.widths.add(convert(t.width));
-      const below = args.minWidth !== undefined && t.width * scale < args.minWidth;
+      const width = convert(t.width);
+      g.widths.add(width);
+      const below = args.minWidth !== undefined && width < args.minWidth;
       if (below) {
         narrow++;
         g.narrow++;
       }
       if (args.detail && (args.minWidth === undefined || below)) {
         details.push({ primitiveId: t.primitiveId, net: t.net, layer: t.layer,
-          width: convert(t.width), length: convert(distance),
+          width, length: convert(distance),
           start: [convert(t.startX), convert(t.startY)], end: [convert(t.endX), convert(t.endY)] });
       }
     }
