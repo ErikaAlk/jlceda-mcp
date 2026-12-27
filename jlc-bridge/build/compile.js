@@ -79,6 +79,7 @@ async function watch() {
             if (result.errors.length > 0) return;
             const codeHash = codeHashOf(singleOutput(result.outputFiles));
             writeOutput(await bundle(baseOptions, codeHash), codeHash);
+            await writeSession();
           });
         },
       },
@@ -95,6 +96,16 @@ async function main() {
   }
   const { code, codeHash } = await compile();
   writeOutput(code, codeHash);
+  await writeSession();
+}
+
+async function writeSession() {
+  const cli = await compile({
+    entryPoints: [path.join(projectDir, 'src', 'registry.ts')],
+    globalName: 'jlcActions',
+    footer: { js: 'return await jlcActions.execute(__CLI__.args.action, __CLI__.args.params);' },
+  });
+  fs.writeFileSync(path.join(projectDir, 'dist', 'session.js'), cli.code);
 }
 
 module.exports = { compile };

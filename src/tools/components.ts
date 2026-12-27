@@ -33,20 +33,22 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
       y: z.number(),
       rotation: z.number().optional(),
     })).describe('移动列表 [{designator, x, y, rotation?}]'),
-  }, async ({ moves }: { moves: { designator: string; x: number; y: number; rotation?: number }[] }) => {
+  }, async ({ moves }: { moves: { designator: string; x: number; y: number; rotation?: number }[] }) => bridge.withinSession(async () => {
+    const context = await bridge.command('design_context') as { projectUuid: string; document?: { uuid: string; documentType: number } };
+    if (context.document?.documentType !== 3) throw new Error('请打开目标 PCB');
     const results = { success: [] as string[], failed: [] as { designator: string; error: string }[] };
     for (const m of moves) {
       try {
         const params: Record<string, unknown> = { designator: m.designator, x: m.x, y: m.y };
         if (m.rotation !== undefined) params.rotation = m.rotation;
-        await bridge.command('move_component', params);
+        await bridge.command('pcb_move_checked', { ...params, projectUuid: context.projectUuid, documentUuid: context.document.uuid });
         results.success.push(m.designator);
       } catch (e: any) {
         results.failed.push({ designator: m.designator, error: e.message });
       }
     }
     return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-  });
+  }));
 
   server.tool('pcb_select_component', '在编辑器中选中元件', {
     designator: z.string().describe('元件位号'),

@@ -15,7 +15,7 @@ export function registerAgentTools(server: any, bridge: BridgeLink) {
     },
     async ({ task, max_turns }: { task: string; max_turns?: number }) => {
       try {
-        const result = await runAgent(bridge, task, max_turns ?? 20);
+        const result = await bridge.withinSession(() => runAgent(bridge, task, max_turns ?? 20));
 
         const stepsSummary = result.steps
           .map((s) => `  [${s.step}] ${s.tool}(${JSON.stringify(s.input)}) → ${s.durationMs}ms`)

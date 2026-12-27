@@ -194,6 +194,17 @@ test('挡掉来自网页的连接，放行 嘉立创EDA 自己的来源', async 
     });
     assert.equal(accepted, true, '嘉立创EDA 客户端的来源必须放行');
     ok.close();
+    const local = new WebSocket(wsUrl(port), { origin: 'https://client' });
+    await new Promise((resolve, reject) => {
+      local.once('error', reject);
+      local.once('open', resolve);
+    });
+    local.close();
+    const other = new WebSocket(wsUrl(port), { origin: 'https://client.example.com' });
+    await new Promise((resolve, reject) => {
+      other.once('error', resolve);
+      other.once('open', () => reject(new Error('放行了错误的来源')));
+    });
   } finally {
     await broker.close();
   }

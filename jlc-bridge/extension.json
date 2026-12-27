@@ -6,7 +6,7 @@
   "version": "0.2.0",
   "publisher": "Claude",
   "engines": {
-    "eda": "^3.0.0"
+    "eda": "^3.0.0 || ^4.1.140"
   },
   "license": "Apache-2.0",
   "categories": "Other",

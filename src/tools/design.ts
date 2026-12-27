@@ -1,0 +1,66 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { BridgeLink } from '../link.js';
+
+const name = z.string().trim().min(1);
+const number = z.number().finite();
+const point = z.object({ x: number, y: number });
+const endpoint = z.object({ designator: name, pin: name });
+const target = { documentUuid: name.describe('当前原理图页或 PCB 的 UUID，由 design_context 获取') };
+const device = z.object({ libraryUuid: name, uuid: name });
+const rotation = z.number().finite().default(0);
+
+export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
+  function tool(action: string, description: string, schema: z.ZodRawShape) {
+    server.tool(action, description, schema, async params => ({
+      content: [{ type: 'text' as const, text: JSON.stringify(await bridge.command(action, params)) }],
+    }));
+  }
+  tool('design_context', '读取当前工程、所有板子、原理图页及 PCB 的 UUID 和活动文档', {});
+  tool('design_new_board', '在当前工程中新建独立板子及配套原理图、PCB，返回文档标识', { projectUuid: name });
+  tool('design_save', '保存指定的当前文档，包括文档中的其他未保存修改', target);
+  tool('device_search', '搜索嘉立创器件库，返回符号、封装、3D 模型和供应商信息', {
+    keyword: name, libraryUuid: name.optional(), limit: z.number().int().min(1).max(50).default(10),
+    page: z.number().int().positive().default(1),
+  });
+  tool('device_get', '按库和器件 UUID 读取器件参数、子部件和封装绑定', { device });
+  tool('sch_place_device', '从器件库放置原理图元件，返回实际引脚编号和坐标。坐标使用原理图单位。', {
+    ...target, device, designator: name, ...point.shape, rotation, subPartName: name.optional(),
+  });
+  tool('sch_get_pins', '读取当前原理图页指定元件的实际引脚位置、编号、名称及方向', {
+    ...target, designator: name,
+  });
+  tool('sch_connect_pins', '连接两个实际引脚，可指定折点，默认使用水平再垂直的路径。完成后核对网表。', {
+    ...target, from: endpoint, to: endpoint, net: name.optional().describe('新网络指定名称，接入已有导线时省略并继承网络'),
+    via: z.array(point).max(128).optional(),
+  });
+  tool('sch_get_wires', '按网络查看原理图导线 ID 和折点', { ...target, net: name.optional() });
+  tool('sch_remove_primitive', '按图元 ID 删除当前页的整个导线组或单个器件。删除器件后需复核相连导线。', {
+    ...target, kind: z.enum(['wire', 'device']), primitiveId: name,
+  });
+  tool('pcb_import_schematic', '导入同板原理图。默认打开确认窗口，4.1.140 支持指定预期引脚网络后自动全量应用变更。', {
+    ...target, schematicUuid: name,
+    apply: z.array(endpoint.extend({net: name})).min(1).optional().describe('自动应用并逐项核对这些焊盘网络，已有布局和连线可能改变'),
+  });
+  tool('pcb_create_outline', '绘制闭合板框。按顺序给出顶点，单位 mil，无需重复首点。已有板框时停止。', {
+    ...target, points: z.array(point).min(3).max(256), width: number.positive().default(4),
+  });
+  tool('pcb_get_outline', '读取板框层的折线、直线及圆弧，单位 mil', target);
+  tool('pcb_rebuild_copper', '重建指定 PCB 全部覆铜，之后重新检查 DRC。需要 EDA 4.1.140。', {
+    ...target, removeIslands: z.boolean().optional().describe('关闭所有铺铜区域的保留孤岛设置，再重新铺铜'),
+  });
+  tool('pcb_mounting_hole', '新建非金属化圆形安装孔，中心坐标和直径单位 mil。完成后检查间距。', {
+    ...target, ...point.shape, diameter: number.positive(),
+  });
+  tool('pcb_route_pads', '按位号和焊盘编号连接同网络焊盘。坐标和线宽单位 mil，指定折点或直接连接。', {
+    ...target, from: endpoint, to: endpoint, via: z.array(point).max(128).default([]),
+    layer: z.number().int().positive().default(1), width: number.positive(),
+  });
+  tool('pcb_auto_route', '启动 EDA 4.1.140 自动布线，可指定网络。用 pcb_job 查询完成状态后检查 DRC。', {
+    ...target, nets: z.array(name).min(1).optional(),
+  });
+  tool('pcb_auto_layout', '启动 EDA 4.1.140 自动布局，将调整当前板上器件位置。用 pcb_job 查询进度。', target);
+  tool('pcb_job', '查询自动布局或布线的进度、读取日志或取消任务', {
+    ...target, jobId: name, operation: z.enum(['status', 'log', 'cancel']).default('status'),
+  });
+}
