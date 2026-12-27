@@ -3,6 +3,10 @@
 新会话进来先读这份，再读 [README.md](README.md)（那份是给人看的用法）。
 这份是给 agent 看的：**架构、不许破坏的不变量、会浪费你半小时的坑**。
 
+## 电路设计和仿真
+
+设计任务按 [电路设计与仿真流程](docs/circuit.md) 执行。本机已安装 jlceda-design 技能时按需读取。原理图和 PCB 两个阶段均可直接调用 circuit_prepare、circuit_compare、circuit_simulate。按数据手册指定模型端口、工况与阈值。交代未建模器件，区分规则检查、仿真和实测。改动后必须重新采集，检查未预期的网络变化。
+
 ## 外壳与结构仿真
 
 可以直接通过 MCP 调用本机仿真工具。先读 [调用示例和模型假设](docs/mechanical.md)，用 `mech_status` 检查 Python 环境。已有 STEP 时无需连接 EDA。外壳由 `pcb_create_enclosure` 生成时，将返回目录与文件名组成绝对路径。
