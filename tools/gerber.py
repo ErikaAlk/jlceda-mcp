@@ -156,10 +156,30 @@ def drill_layers(archive):
     return drills
 
 
+def shared_openings(mask, copper):
+    if mask.is_empty or copper.is_empty:
+        return dict(status='阻焊开窗为空' if mask.is_empty else '铜层为空', issueCount=0, issues=[])
+    tree = geo.STRtree(geo.get_parts(copper))
+    issues = []
+    count = 0
+    for opening in geo.get_parts(mask):
+        pieces = []
+        for i in tree.query(opening, predicate='intersects'):
+            for part in geo.get_parts(opening.intersection(tree.geometries[i])):
+                if part.area > 0:
+                    pieces.append(part)
+        if len(pieces) > 1:
+            count += 1
+            if len(issues) < 100:
+                issues.append(dict(openingBoundsMm=opening.bounds, copperRegions=len(pieces),
+                                   copperBoundsMm=[p.bounds for p in pieces[:10]]))
+    return dict(status='需要复核' if count else '未发现冲突', issueCount=count, issues=issues)
+
+
 def check_bridges(mask, minimum):
-    regions = geo.get_parts(mask)
+    regions = geo.get_parts(mask) if not mask.is_empty else []
     result = dict(requiredMm=minimum, openingCount=len(regions), issues=[], issueCount=0,
-                  note='仅核对独立开窗的最近邻。已连成一片的开窗需要另查。')
+                  note='独立开窗按最近邻计数。共用开窗按窗内分离的铜区检查，连续铜面上的多个焊盘需另查。')
     if len(regions) < 2:
         return dict(result, status='独立开窗不足两个')
     tree = geo.STRtree(regions)
@@ -200,6 +220,8 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=Non
     checks = {'阻焊开窗': result}
     if bridge_minimum is not None:
         checks['阻焊桥'] = result['maskBridge'] = check_bridges(mask, bridge_minimum)
+        copper, _ = layer(archive, {'.GTS': '.GTL', '.GBS': '.GBL'}[mask_ext])
+        checks['共用开窗'] = result['sharedOpenings'] = shared_openings(mask, copper)
     if board is not None:
         checks['板边'] = result['edges']
     checks.update(result.get('drills', {}))
