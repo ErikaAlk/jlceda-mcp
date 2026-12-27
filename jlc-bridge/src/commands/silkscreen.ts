@@ -172,6 +172,8 @@ function padConflict(box: Box, layer: number, pad: Obstacle, minimum: number) {
 }
 
 async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
+  pads: Obstacle[];
+  vias: Obstacle[];
   perSilk: Map<string, any[]>;
   stats: { totalConflicts: number; byType: Record<string, number> };
   boardBox?: Box;
@@ -243,13 +245,17 @@ async function detectConflicts(silkscreens: any[], minimum: number): Promise<{
     }
   }
 
-  return { perSilk, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
+  return { perSilk, pads, vias, stats: { totalConflicts, byType }, boardBox: boardBox || undefined };
 }
 
 type SilkQuery = { includeConflicts?: boolean; onlyConflicted?: boolean; limit?: number; padClearance?: number };
 
 /** 查丝印，连同每条丝印的图元对象一起给出（自动避让要拿它写回画布） */
-async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsById: Map<string, SilkRow> }> {
+async function readSilkscreens(params?: SilkQuery): Promise<{
+  result: any;
+  rowsById: Map<string, SilkRow>;
+  obstacles?: Awaited<ReturnType<typeof detectConflicts>>;
+}> {
   const rows = await collectSilkscreenRows();
   const selectedSet = await getSelectedPrimitiveIdSet();
   const limit = Math.max(1, Math.floor(toFinite(params?.limit, rows.length)));
@@ -288,7 +294,7 @@ async function readSilkscreens(params?: SilkQuery): Promise<{ result: any; rowsB
     boardBox: conflictResult.boardBox || null,
     silkscreens: output,
   };
-  return { result, rowsById };
+  return { result, rowsById, obstacles: conflictResult };
 }
 
 export async function getSilkscreens(params?: SilkQuery): Promise<any> {
@@ -509,12 +515,12 @@ export async function autoSilkscreen(params?: {
       : [0, 90, 180, -90];
 
   const padClearance = clearance(params?.padClearance);
-  const { result: silkResult, rowsById } = await readSilkscreens({
+  const { result: silkResult, rowsById, obstacles } = await readSilkscreens({
     includeConflicts: true, padClearance,
   });
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
-  const { pads, vias } = items.length ? await collectAllObstacles() : { pads: [], vias: [] };
-  const boardBox = (await getBoardBoundingBox()) || undefined;
+  if (!obstacles) throw new Error('缺少丝印避让所需的障碍物信息');
+  const { pads, vias, boardBox } = obstacles;
 
   const fixedBoxes = new Map<string, Box>();
   const layers = new Map(items.map(item => [item.primitiveId, item.layer]));
