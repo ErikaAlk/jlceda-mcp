@@ -45,7 +45,14 @@ export async function readInventory() {
   return (await readStockSnapshot()).items;
 }
 
-export async function readStockSnapshot() {
+let inFlight: ReturnType<typeof queryStock> | undefined;
+
+export function readStockSnapshot() {
+  // 重叠请求共享一次只读查询，结束后立即释放，下一次重新读取库存。
+  return inFlight ??= queryStock().finally(() => { inFlight = undefined; });
+}
+
+async function queryStock() {
   const raw = await new Promise<string>((resolve, reject) => {
     readFile(file, 'utf8', (error, data) => {
       if (error) return reject(new Error(`无法读取库存配置（${error.code}）`));

@@ -94,7 +94,7 @@ jlc-bridge/build/jlc-bridge.eext
 { "host": "inventory-server", "user": "parts", "database": "/srv/inventory/parts.db" }
 ```
 
-远端登录账户需能通过 `runuser` 以指定的服务账户运行支持 JSON 的 SQLite 命令行。服务每次以只读模式查询库存管家的 `items` 表，在本机筛选。未配置时隐藏库存工具。Windows 客户端若过滤了 OpenSSH 需要的环境变量，在配置中加入 `"programData": "C:/ProgramData"`，路径按本机实际位置填写。
+远端登录账户需能通过 `runuser` 以指定的服务账户运行支持 JSON 的 SQLite 命令行。服务以只读模式查询库存管家的 `items` 表，在本机筛选。并发请求共享进行中的查询，后续请求重新读取库存。未配置时隐藏库存工具。Windows 客户端若过滤了 OpenSSH 需要的环境变量，在配置中加入 `"programData": "C:/ProgramData"`，路径按本机实际位置填写。
 
 选料时先调用 `inventory_search`，例如 `{"keyword":"0603 10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
 
