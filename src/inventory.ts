@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { Ajv } from 'ajv/dist/jtd.js';
 
@@ -11,7 +11,8 @@ const config = z.object({
   user: z.string().regex(/^[a-z_][a-z0-9_-]*$/),
   database: z.string().regex(/^\/[a-zA-Z0-9_./-]+$/),
   programData: z.string().min(1).optional(),
-  corePath: z.string().refine(path => isAbsolute(path) && !/^[/\\]{2}/.test(path)).optional(),
+  corePath: z.string().refine(path => isAbsolute(path) && basename(path) === 'core.js' &&
+    (process.platform !== 'win32' || /^[a-z]:[/\\]/i.test(path))).optional(),
 }).strict();
 const textField = z.string().nullable().transform(value => value ?? '');
 const item = z.object({
