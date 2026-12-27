@@ -52,6 +52,8 @@
 
 用 `sch_get_bom` 核实装配范围和不装件。调用 `inventory_bom` 时把 `boards` 设为生产板数。整单核对原料号可取件数、待核对候选件数和未覆盖件数，三者合计应等于 `required`。用 `view: "picking"` 按库位和位号取料，候选单独复核。用 `view: "uncovered"` 区分原料号数量不足和库存记录待查。库存工具只读，不预留也不扣减数量。
 
+在 `extras` 填写板上 BOM 以外的线束、插头和备件，按用途分别填写每板用量 `perBoard` 和整批固定数量 `quantity`。有料号时用 `part`，无料号时用完整型号 `uncodedMpn`。用 `view: "extras"` 复核板上需求分配后的可用批次、待核实数量和缺口。缺少封装或料号时另查实物尺寸和配合关系。
+
 装配时用 `view: "designators"` 按位号查找批次，检查 `stockConflicts`。遇到料号相同、规格冲突的记录，对照工程参数、原厂资料和实物标签查明原因。复核前保留为待确认项。
 
 翻页时把相同工具首次返回的 `revision` 传入 `expectedRevision`，按 `nextOffset` 继续。切换备料视图时沿用版本，将 `offset` 设为 0。结果变化后从第一页重新核对。
