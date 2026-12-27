@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { Ajv } from 'ajv/dist/jtd.js';
+import { lcscCode } from './lcsc.js';
 
 const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
 const config = z.object({
@@ -23,10 +24,6 @@ const item = z.object({
   current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
 export type Stock = z.infer<typeof item>;
-export function lcscCode(input: string) {
-  const code = input.trim();
-  return /^[CcＣｃ][0-9０-９]{3,}$/.test(code) ? code.normalize('NFKC').toUpperCase() : '';
-}
 export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {

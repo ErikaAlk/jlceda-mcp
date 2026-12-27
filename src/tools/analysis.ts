@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
+import { inventoryConfigured, readStockSnapshot, stockByCode } from '../inventory.js';
+import { lcscCode } from '../lcsc.js';
 import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
 const page = {

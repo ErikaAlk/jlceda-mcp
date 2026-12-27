@@ -1,7 +1,8 @@
 import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
-import { lcscCode, type Stock } from './inventory.js';
+import type { Stock } from './inventory.js';
+import { lcscCode } from './lcsc.js';
 
 interface Part {
   cls: string;
