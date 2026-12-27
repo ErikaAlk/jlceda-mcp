@@ -1,8 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
-import { inventoryConfigured, readInventory, readStockSnapshot, stockByCode } from '../inventory.js';
-import { searchNominal } from '../stock-candidates.js';
+import { inventoryConfigured, readStockSnapshot, stockByCode } from '../inventory.js';
+import { searchModels, searchNominal } from '../stock-candidates.js';
 import { isLcsc, lcscCode } from '../lcsc.js';
 
 const name = z.string().trim().min(1);
@@ -105,16 +105,24 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
   }, async ({ preferStock, quantity, ...params }) => {
     if (preferStock && !inventoryConfigured()) throw new Error('请先配置库存管家');
     const [devices, stock] = await Promise.all([
-      bridge.command('device_search', params), preferStock ? readInventory() : undefined,
+      bridge.command('device_search', params), preferStock ? readStockSnapshot() : undefined,
     ]);
     if (!stock) return { content: [{ type: 'text', text: JSON.stringify(devices) }] };
-    const lookup = stockByCode(stock);
+    const lookup = stockByCode(stock.items);
     const rows = supplierFields.passthrough().array().parse(devices);
-    const ranked = rows.map(row => {
+    const models = stock.corePath ? await searchModels(stock.corePath, stock.items, rows.map(({ properties }) => ({
+      mpn: String(properties?.['Manufacturer Part'] ?? ''), footprint: String(properties?.['Supplier Footprint'] ?? ''),
+      designator: String(properties?.Designator ?? ''), value: String(properties?.Value ?? ''),
+      comment: String(properties?.['LCSC Part Name'] ?? ''),
+    }))) : undefined;
+    const ranked = rows.map((row, index) => {
       const available = lookup('LCSC', deviceCode(row));
-      return { ...row, inventory: available === undefined ? null :
+      const batches = models?.[index];
+      return { ...row, modelCandidate: batches?.length ? { batches, review: '请核对品牌、封装、参数和引脚' } : null,
+        inventory: available === undefined ? null :
         { available, required: quantity, sufficient: available >= quantity } };
-    }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0));
+    }).sort((a, b) => (b.inventory?.available ?? 0) - (a.inventory?.available ?? 0)
+      || Number(!!b.modelCandidate) - Number(!!a.modelCandidate));
     return { content: [{ type: 'text', text: JSON.stringify(ranked) }] };
   });
   tool('device_get', '按库和器件 UUID 读取器件参数、子部件和封装绑定', { device });

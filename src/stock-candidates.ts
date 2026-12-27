@@ -10,11 +10,13 @@ interface Part {
   key: string;
   valueKey: string;
   valueNum: number | null;
+  color: string | null;
   mpnReal: string;
   unitAssumed: boolean;
   warnings: string[];
 }
 interface Core {
+  extractSpecs(text: string, cls: string): { color: string | null };
   parseFrequency(value: string): { hz: number } | null;
   normalizePart(raw: object): Part;
   checkSpecs(need: Part, have: Part): { ok: boolean | 'unknown'; reasons: string[] };
@@ -131,7 +133,42 @@ export function searchNominal(...args: Parameters<typeof filterNominal>) {
   return runStockWorker({ action: 'nominal', args });
 }
 
-type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal };
+interface ModelRequest { mpn: string; footprint: string; designator: string; value: string; comment: string }
+
+function normalizeStock(core: Core, item: Stock) {
+  return normalizeForMatch(core, { ...item, loadCap: item.load_cap });
+}
+
+function hasConflict(core: Core, need: Part, part: Part) {
+  if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return true;
+  if (need.cls !== 'LED' || !need.color || !part.color) return false;
+  const color = (value: string) => core.extractSpecs(value, 'LED').color ?? value;
+  return color(need.color) !== color(part.color);
+}
+
+export function modelCandidates(corePath: string, items: Stock[], devices: ModelRequest[]) {
+  const core = loadCore(corePath);
+  const stock = items.filter(item => item.qty > 0 && !item.lcsc.trim() && item.mpn && item.footprint)
+    .map(item => ({ item, part: normalizeStock(core, item) }));
+  return devices.map(device => {
+    const need = normalizeForMatch(core, device);
+    if (!need.pkg || !need.mpnReal || /^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)) return [];
+    return stock.flatMap(({ item, part }) => {
+      if (part.mpnReal !== need.mpnReal || part.pkg !== need.pkg || part.cls !== need.cls) return [];
+      if (hasConflict(core, need, part)) return [];
+      const check = core.checkSpecs(need, part);
+      if (check.ok === false) return [];
+      return [{ mpn: item.mpn, brand: item.brand, footprint: item.footprint, quantity: item.qty,
+        review: [...part.warnings, ...need.warnings, ...check.reasons] }];
+    });
+  });
+}
+
+export function searchModels(...args: Parameters<typeof modelCandidates>) {
+  return runStockWorker({ action: 'models', args });
+}
+
+type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal; models: typeof modelCandidates };
 export type StockJob = { [K in keyof Operations]: { action: K; args: Parameters<Operations[K]> } }[keyof Operations];
 
 function runStockWorker<T extends StockJob>(job: T) {
@@ -183,7 +220,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
   demands: Demand[]) {
   const core = loadCore(corePath);
   const stock = surplus.map(({ item, free }, index) => {
-    const part = normalizeForMatch(core, { ...item, loadCap: item.load_cap });
+    const part = normalizeStock(core, item);
     return { part, item, free, node: demands.length + index };
   });
 
@@ -197,7 +234,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
       const equivalent = ['R', 'C', 'L', 'XTAL'].includes(need.cls) &&
         !!need.valueKey && need.key === part.key && !need.unitAssumed && !part.unitAssumed;
       if (!sameModel && !equivalent) return [];
-      if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return [];
+      if (hasConflict(core, need, part)) return [];
       const check = core.checkSpecs(need, part);
       if (check.ok === false) return [];
       return [{ batch, sameModel, check }];
