@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
 import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
 import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
@@ -57,7 +58,8 @@ export async function readDesign(bridge: BridgeLink, netlist?: string) {
 
 type Endpoint = { id: string; designator: string; pin: string; pinName: string; net: string };
 const size = z.number().finite();
-const board = z.object({ tracks: z.array(z.object({
+const board = z.object({ projectUuid: z.string().min(1), documentUuid: z.string().min(1),
+  nextOffset: z.null(), tracks: z.array(z.object({
   primitiveId: z.string(), net: z.string(), layer: size, width: size.nonnegative(),
   startX: size, startY: size, endX: size, endY: size,
 })) });
@@ -410,22 +412,35 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   });
 
   server.tool('pcb_route_stats', '按网络和层统计直线走线长度、线宽和段数，筛选小于指定线宽的线段。请先打开 PCB。', {
+    documentUuid: z.string().trim().min(1).optional().describe('指定目标 PCB，省略时使用当前 PCB'),
     ...page, nets: z.array(z.string().min(1)).min(1).optional(),
     layer: z.number().int().positive().optional(), unit: z.enum(['mil', 'mm']).default('mm'),
     minWidth: z.number().finite().positive().optional().describe('线宽门限，单位由 unit 指定'),
+    netWidths: z.array(z.object({
+      net: z.string().min(1), minWidth: z.number().finite().positive(),
+    })).min(1).optional().describe('按完整网络名指定最小线宽，覆盖通用门限。省略 nets 时检查全板'),
     detail: z.boolean().default(false).describe('逐段返回图元 ID 和坐标，设定门限时仅列出低于门限的线段'),
   }, async args => {
-    const { tracks } = board.parse(await bridge.command('get_tracks', {}));
+    const widths = new Map<string, number>();
+    for (const { net, minWidth } of args.netWidths ?? []) {
+      if (widths.has(net)) throw new Error(`网络 ${net} 重复设置了线宽`);
+      if (args.nets && !args.nets.includes(net)) throw new Error(`设置线宽的网络 ${net} 未包含在 nets 中`);
+      widths.set(net, minWidth);
+    }
+    const response = await checkedPcbCommand(bridge, 'get_tracks_checked', { documentUuid: args.documentUuid });
+    const { tracks, projectUuid, documentUuid } = board.parse(JSON.parse(response.content[0].text));
     const scale = args.unit === 'mm' ? 0.0254 : 1;
     const convert = (v: number) => Number((v * scale).toFixed(10));
     const groups = new Map<string, { net: string; layer: number; length: number;
       segments: number; widths: Set<number>; narrow: number }>();
     const nets = new Set(args.nets);
+    const matchedNets = new Set<string>();
     const details = [];
-    let length = 0, segments = 0, narrow = 0;
+    let length = 0, segments = 0, narrow = 0, checkedSegments = 0;
     for (const t of tracks) {
       if (!t.net || (nets.size && !nets.has(t.net)) ||
           (args.layer !== undefined && args.layer !== t.layer)) continue;
+      matchedNets.add(t.net);
       const key = JSON.stringify([t.net, t.layer]);
       if (!groups.has(key)) groups.set(key, { net: t.net, layer: t.layer, length: 0,
         segments: 0, widths: new Set(), narrow: 0 });
@@ -435,21 +450,26 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       length += distance;
       segments++;
       g.segments++;
-      g.widths.add(convert(t.width));
-      const below = args.minWidth !== undefined && t.width * scale < args.minWidth;
+      const width = convert(t.width);
+      g.widths.add(width);
+      const minWidth = widths.get(t.net) ?? args.minWidth;
+      if (minWidth !== undefined) checkedSegments++;
+      const below = minWidth !== undefined && width < minWidth;
       if (below) {
         narrow++;
         g.narrow++;
       }
-      if (args.detail && (args.minWidth === undefined || below)) {
+      if (args.detail && ((args.minWidth === undefined && !widths.size) || below)) {
         details.push({ primitiveId: t.primitiveId, net: t.net, layer: t.layer,
-          width: convert(t.width), length: convert(distance),
+          width, minWidth, length: convert(distance),
           start: [convert(t.startX), convert(t.startY)], end: [convert(t.endX), convert(t.endY)] });
       }
     }
     const rows = [...groups.values()].sort((a, b) => b.length - a.length)
-      .map(g => ({ ...g, length: convert(g.length), widths: [...g.widths].sort((a, b) => a - b) }));
-    const summary = { unit: args.unit, length: convert(length), segments, narrow,
+      .map(g => ({ ...g, length: convert(g.length), widths: [...g.widths].sort((a, b) => a - b),
+        minWidth: widths.get(g.net) ?? args.minWidth }));
+    const summary = { projectUuid, documentUuid, unit: args.unit, length: convert(length), segments, narrow,
+      checkedSegments, netsWithoutSegments: [...(nets.size ? nets : widths.keys())].filter(net => !matchedNets.has(net)),
       minWidth: args.minWidth, note: '只统计带网络名的直线，圆弧和过孔未计入长度。' };
     return args.detail ? result(details, args, summary) : result(rows, args, summary);
   });

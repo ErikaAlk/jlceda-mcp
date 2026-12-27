@@ -28,6 +28,12 @@ npm run build:all
 
 绑定命令行会话后，焊盘、走线、丝印和手焊空间的只读查询在一次调用内完成，并在读取前后核对工程和 PCB。指定 `documentUuid` 可避免查到其他板子。
 
+`pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
+
+指定 `nets` 时，`netsWithoutSegments` 列出在所选层没有匹配直线的网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。
+
+用 `netWidths` 为不同网络设置各自的最小线宽，按完整网络名匹配。每项包含 `net` 和 `minWidth`，优先于通用 `minWidth`。指定 `nets` 时须包含全部设定门限的网络。省略 `nets` 时统计所选层的全部网络，也会列出没有匹配直线的指定网络。只有设置了门限的线段才计入 `checkedSegments`。门限按项目设计要求填写。
+
 长参数会在启动命令前连同程序路径和转义字符检查长度。位号移动清单超过命令行限制时，减小 `maxMoves` 重新预览。完成一批后重新读取画布，再规划下一批。
 
 **扩展模式** 适用于 3.2.166 等使用 WebSocket 桥接的窗口。
