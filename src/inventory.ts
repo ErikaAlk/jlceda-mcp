@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 
 const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
@@ -38,10 +37,18 @@ export async function readInventory(): Promise<Stock[]> {
   // 仅传固定列名，搜索条件和工程数据留在本机。
   const query = "SELECT json_group_array(json_object(" +
     Object.keys(item.shape).map(key => `'${key}',${key}`).join(',') + ')) FROM items';
-  const { stdout } = await promisify(execFile)('ssh', [
+  const args = [
     '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
     host, 'runuser', '-u', user, '--', 'sqlite3', '-readonly', database, `"${query}"`,
-  ], { timeout: 12000, windowsHide: true, maxBuffer: 8 * 1024 * 1024,
-    env: programData ? { ...process.env, ProgramData: programData } : process.env });
+  ];
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile('ssh', args, { timeout: 12000, windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+      env: programData ? { ...process.env, ProgramData: programData } : process.env },
+    (error, output) => {
+      // MCP 会向调用者展示异常消息，原始错误包含完整连接命令。
+      if (error) return reject(new Error(`库存查询失败（${error.signal ?? error.code}），请检查 SSH 连接与数据库读取权限`));
+      resolve(output);
+    });
+  });
   return item.array().parse(JSON.parse(stdout));
 }
