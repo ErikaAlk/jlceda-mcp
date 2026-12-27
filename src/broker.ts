@@ -128,8 +128,14 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
     });
 
     wss.on('listening', () => {
+      const address = wss.address();
+      if (!address || typeof address === 'string') {
+        wss.close();
+        reject(new Error('无法取得桥接服务监听端口'));
+        return;
+      }
       settled = true;
-      log(`broker 已监听 127.0.0.1:${options.port}${WS_PATH}`);
+      log(`broker 已监听 127.0.0.1:${address.port}${WS_PATH}`);
 
       heartbeat = setInterval(() => {
         const now = Date.now();
@@ -159,7 +165,7 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
       heartbeat.unref?.();
 
       resolve({
-        port: options.port,
+        port: address.port,
         edaInfo: () => edaPeers()[0]?.info ?? null,
         close: () =>
           new Promise<void>((done) => {
