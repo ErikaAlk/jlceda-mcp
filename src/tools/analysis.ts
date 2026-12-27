@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
-import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
+import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -103,6 +103,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const unchecked = [];
       let excluded = 0;
       const seen = new Set<string>();
+      const included = [];
       for (const { designator, props: p } of parts) {
         if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
         if (!designator) throw new Error('待装配元件位号为空，请补齐位号后再备料');
@@ -110,13 +111,19 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         if (seen.has(key)) throw new Error(`待装配元件位号重复：${designator}，请核对后再备料`);
         seen.add(key);
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
-        const available = lookup(p.Supplier, part);
         const spec = { designator, footprint: p.FootprintName, footprintUuid: p.Footprint,
           manufacturer: p.Manufacturer, deviceName: p.DeviceName, value: p.Value,
           comment: p.Name, mpn: p['Manufacturer Part'] };
+        included.push({ spec, part, supplier: p.Supplier, available: lookup(p.Supplier, part) });
+      }
+      const conflicts = corePath ? await checkStockCodes(corePath, stock, included
+        .filter(row => row.available !== undefined).map(({ spec, part }) => ({ ...spec, code: part }))) : undefined;
+      for (const { spec, part, supplier, available: recorded } of included) {
+        const stockConflicts = conflicts?.get(spec.designator);
+        const available = stockConflicts ? undefined : recorded;
         if (available === undefined) {
-          unchecked.push({ ...spec, part, supplier: p.Supplier,
-            name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
+          unchecked.push({ ...spec, part, supplier, stockConflicts,
+            name: spec.mpn || spec.deviceName || spec.comment, index: demands.length });
           demands.push({ ...spec, required: args.boards });
           continue;
         }
@@ -163,6 +170,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       const uncoveredQuantity = required - confirmedPickQuantity - reviewPickQuantity;
       if (uncoveredQuantity < 0) throw new Error('库存分配超过整单需求，请检查备料结果');
       const summary = { ...meta, revision, boards: args.boards, excluded,
+        stockConflicts: conflicts && Object.fromEntries(conflicts),
         required, confirmedPickQuantity, reviewPickQuantity, uncoveredQuantity, candidatesChecked: !!suggestions,
         uncheckedQuantity: unchecked.length * args.boards,
         suggestedQuantity, shortageCandidateQuantity: suggestions && shortageCandidateQuantity,

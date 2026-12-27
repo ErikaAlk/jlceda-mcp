@@ -168,7 +168,36 @@ export function searchModels(...args: Parameters<typeof modelCandidates>) {
   return runStockWorker({ action: 'models', args });
 }
 
-type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal; models: typeof modelCandidates };
+export function checkCodes(corePath: string, items: Stock[], requests: (ModelRequest & { code: string })[]) {
+  const core = loadCore(corePath);
+  const batches = new Map<string, Part[]>();
+  for (const item of items) {
+    const code = lcscCode(item.lcsc);
+    if (!code || !item.qty) continue;
+    if (!batches.has(code)) batches.set(code, []);
+    batches.get(code)!.push(normalizeStock(core, item));
+  }
+  const conflicts = new Map<string, string[]>();
+  for (const request of requests) {
+    const stock = batches.get(request.code);
+    if (!stock) continue;
+    const need = normalizeForMatch(core, request);
+    const reasons = new Set<string>();
+    for (const part of stock) {
+      if (hasConflict(core, need, part)) reasons.add('工程与原料号库存的标称值或颜色不符');
+      const check = core.checkSpecs(need, part);
+      if (check.ok === false) for (const reason of check.reasons) reasons.add(reason);
+    }
+    if (reasons.size) conflicts.set(request.designator, [...reasons]);
+  }
+  return conflicts;
+}
+
+export function checkStockCodes(...args: Parameters<typeof checkCodes>) {
+  return runStockWorker({ action: 'codes', args });
+}
+
+type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal; models: typeof modelCandidates; codes: typeof checkCodes };
 export type StockJob = { [K in keyof Operations]: { action: K; args: Parameters<Operations[K]> } }[keyof Operations];
 
 function runStockWorker<T extends StockJob>(job: T) {
