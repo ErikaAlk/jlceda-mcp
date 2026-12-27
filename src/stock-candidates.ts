@@ -69,22 +69,36 @@ function allocate(graph: Edge[][], source: number, sink: number) {
   }
 }
 
-export function suggestStock(corePath: string, inventory: Stock[], reserved: Map<string, number>,
+export function planPicking(inventory: Stock[], reserved: Map<string, number>) {
+  const remaining = new Map(reserved);
+  const picks = new Map<string, { location: string; quantity: number; mpn: string }[]>();
+  // 优先用完余量少的批次，相同数量按库位顺序取料。
+  const batches = [...inventory].sort((a, b) => a.qty - b.qty || a.location.localeCompare(b.location));
+  const surplus = [];
+  for (const item of batches) {
+    const code = lcscCode(item.lcsc);
+    const required = remaining.get(code) ?? 0;
+    const quantity = Math.min(item.qty, required);
+    if (quantity) {
+      remaining.set(code, required - quantity);
+      if (!picks.has(code)) picks.set(code, []);
+      picks.get(code)!.push({ location: item.location, quantity, mpn: item.mpn });
+    }
+    if (item.qty > quantity) surplus.push({ item, free: item.qty - quantity });
+  }
+  return { picks, surplus };
+}
+
+export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],
   demands: Demand[]) {
   if (!statSync(corePath, { throwIfNoEntry: false })?.isFile()) throw new Error('找不到库存管家的本地匹配模块');
   const core: Core = createRequire(import.meta.url)(corePath);
   if (typeof core?.normalizePart !== 'function' || typeof core?.checkSpecs !== 'function') {
     throw new Error('库存管家的本地匹配模块缺少规格核对接口');
   }
-  // 优先满足有明确料号的需求。所有余量只在本次核对中有效。
-  const remaining = new Map(reserved);
-  const stock = inventory.map((item, index) => {
-    const code = lcscCode(item.lcsc);
-    const required = remaining.get(code) ?? 0;
-    const used = Math.min(item.qty, required);
-    remaining.set(code, required - used);
+  const stock = surplus.map(({ item, free }, index) => {
     const part = core.normalizePart({ ...item, loadCap: item.load_cap });
-    return { part, item, free: item.qty - used, node: demands.length + index };
+    return { part, item, free, node: demands.length + index };
   });
 
   const requests = demands.map((demand, index) => {

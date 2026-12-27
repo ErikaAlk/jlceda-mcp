@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
-import { suggestStock, type Demand } from '../stock-candidates.js';
+import { planPicking, suggestStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -94,7 +94,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         }
       }
       const reservations = new Map([...groups].map(([part, group]) => [part, group.designators.length * args.boards]));
-      const suggestions = corePath ? suggestStock(corePath, stock, reservations, demands) : undefined;
+      const { picks, surplus } = planPicking(stock, reservations);
+      const suggestions = corePath ? suggestStock(corePath, surplus, demands) : undefined;
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, designators, missing }]) => {
         const required = args.boards * designators.length;
@@ -102,7 +103,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           ({ ...candidate, designator: demands[index].designator })));
         for (const row of alternatives ?? []) shortageCandidateQuantity += row.quantity;
         return { part, designators, required, available, shortage: Math.max(0, required - available),
-          suggestions: alternatives };
+          picks: picks.get(part) ?? [], suggestions: alternatives };
       }).sort((a, b) => b.shortage - a.shortage);
       const suggestedQuantity = suggestions && suggestions.suggestedQuantity - shortageCandidateQuantity;
       const rows = [
