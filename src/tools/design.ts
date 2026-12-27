@@ -92,11 +92,21 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
         const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
           deviceCode(entry) === code)
           .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
-        rows.push({ code, available, devices });
+        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
+        const review = [];
+        if (!devices.length) review.push('当前检索未找到该料号的完整符号与封装绑定，请按型号核对');
+        if (batches.some(row => !row.footprint.trim())) review.push('部分库存批次未填写封装，请按实物和器件图纸核对');
+        rows.push({ code, available, devices, review,
+          models: [...new Set(batches.map(row => row.mpn.trim()).filter(Boolean))],
+          footprints: [...new Set(batches.map(row => row.footprint.trim()).filter(Boolean))] });
       }
+      const uncoded = matches.filter(row => !lcscCode(row.lcsc));
       return { content: [{ type: 'text', text: JSON.stringify({ revision, total: codes.length,
         nextOffset: offset + limit < codes.length ? offset + limit : null,
-        uncodedBatches: matches.filter(row => !lcscCode(row.lcsc)).length, rows }) }] };
+        uncodedBatches: uncoded.length,
+        uncodedPreview: uncoded.slice(0, 5).map(({ name, alias, mpn, footprint, qty }) =>
+          ({ name, alias, mpn, footprint, qty, sufficient: qty >= minQuantity })),
+        rows }) }] };
     }));
   function tool(action: string, description: string, schema: z.ZodRawShape) {
     server.tool(action, description, schema, async params => ({

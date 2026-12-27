@@ -161,6 +161,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+`inventory_devices` 的 `models` 和 `footprints` 来自匹配批次，`review` 提示库存封装缺失、器件绑定缺失等情况。`uncodedPreview` 固定展示最多五个缺少有效料号的批次，`sufficient` 按单批数量计算。翻页时不要重复累计。需要全部批次时用 `inventory_search` 查询，按实物和完整订货号核对。
+
 ### 手焊插装检查
 
 调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。
