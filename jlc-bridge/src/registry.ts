@@ -54,6 +54,7 @@ const checkedRelocation: Handler = p => {
 
 const HANDLERS: Record<string, Handler> = {
   ...designCommands,
+  pcb_rebuild_copper_checked: designCommands.pcb_rebuild_copper,
   pcb_agent_checked: async ({ action, params, projectUuid, documentUuid }) => {
     if (!projectUuid || !documentUuid || !Object.prototype.hasOwnProperty.call(HANDLERS, action) || action === 'pcb_agent_checked') {
       throw new Error('代理动作或目标无效');
