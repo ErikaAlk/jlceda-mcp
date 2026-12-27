@@ -169,7 +169,13 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=Non
                        **check_openings(ink, holes, drill_minimum, '钻孔层为空'))
             for name, (holes, count, notice) in drills.items()
         }
-    return dict(result, **check_openings(ink, mask, minimum, '阻焊开窗为空'))
+    result.update(check_openings(ink, mask, minimum, '阻焊开窗为空'))
+    checks = {'阻焊开窗': result}
+    if board is not None:
+        checks['板边'] = result['edges']
+    checks.update(result.get('drills', {}))
+    result['reviewRequired'] = [name for name, check in checks.items() if check['status'] != '未发现冲突']
+    return result
 
 
 def check_openings(ink, mask, minimum, empty):
@@ -206,6 +212,7 @@ def main():
         result = dict(requiredMm=minimum, arcToleranceMm=ERROR_MM,
                       top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum, drills, drill_minimum),
                       bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum, drills, drill_minimum))
+    result['unchecked'] = [name for name, limit in [('板边', edge_minimum), ('贯穿钻孔', drill_minimum)] if limit is None]
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 
