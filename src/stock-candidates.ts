@@ -10,6 +10,7 @@ interface Part {
   key: string;
   valueKey: string;
   valueNum: number | null;
+  valueDisp: string;
   color: string | null;
   mpnReal: string;
   unitAssumed: boolean;
@@ -117,7 +118,8 @@ function normalizeForMatch<T extends { value: string; comment?: string }>(core: 
   if (frequencies.size !== 1) return { ...part, unitAssumed: true, valueKey: '', valueNum: null,
     warnings: [...part.warnings, '请核对晶振频率和单位'] };
   const frequency = core.normalizePart({ cls: 'XTAL', value: [...frequencies.values()][0], footprint: part.pkg });
-  return { ...part, valueKey: frequency.valueKey, valueNum: frequency.valueNum, key: frequency.key };
+  return { ...part, valueKey: frequency.valueKey, valueNum: frequency.valueNum,
+    valueDisp: frequency.valueDisp, key: frequency.key };
 }
 
 export function filterNominal(corePath: string, items: Stock[], nominal: Nominal) {
@@ -139,11 +141,13 @@ function normalizeStock(core: Core, item: Stock) {
   return normalizeForMatch(core, { ...item, loadCap: item.load_cap });
 }
 
-function hasConflict(core: Core, need: Part, part: Part) {
-  if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) return true;
-  if (need.cls !== 'LED' || !need.color || !part.color) return false;
+function conflictReason(core: Core, need: Part, part: Part) {
+  if (need.valueKey && part.valueKey && need.valueKey !== part.valueKey) {
+    return `标称值不符，工程要求 ${need.valueDisp}，库存为 ${part.valueDisp}`;
+  }
+  if (need.cls !== 'LED' || !need.color || !part.color) return;
   const color = (value: string) => core.extractSpecs(value, 'LED').color ?? value;
-  return color(need.color) !== color(part.color);
+  if (color(need.color) !== color(part.color)) return `颜色不符，工程要求 ${need.color}，库存为 ${part.color}`;
 }
 
 export function modelCandidates(corePath: string, items: Stock[], devices: ModelRequest[]) {
@@ -155,7 +159,7 @@ export function modelCandidates(corePath: string, items: Stock[], devices: Model
     if (!need.pkg || !need.mpnReal || /^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)) return [];
     return stock.flatMap(({ item, part }) => {
       if (part.mpnReal !== need.mpnReal || part.pkg !== need.pkg || part.cls !== need.cls) return [];
-      if (hasConflict(core, need, part)) return [];
+      if (conflictReason(core, need, part)) return [];
       const check = core.checkSpecs(need, part);
       if (check.ok === false) return [];
       return [{ mpn: item.mpn, brand: item.brand, footprint: item.footprint, quantity: item.qty,
@@ -184,7 +188,8 @@ export function checkCodes(corePath: string, items: Stock[], requests: (ModelReq
     const need = normalizeForMatch(core, request);
     const reasons = new Set<string>();
     for (const part of stock) {
-      if (hasConflict(core, need, part)) reasons.add('工程与原料号库存的标称值或颜色不符');
+      const reason = conflictReason(core, need, part);
+      if (reason) reasons.add(reason);
       const check = core.checkSpecs(need, part);
       if (check.ok === false) for (const reason of check.reasons) reasons.add(reason);
     }
@@ -263,7 +268,7 @@ export function suggestStock(corePath: string, surplus: ReturnType<typeof planPi
       const equivalent = ['R', 'C', 'L', 'XTAL'].includes(need.cls) &&
         !!need.valueKey && need.key === part.key && !need.unitAssumed && !part.unitAssumed;
       if (!sameModel && !equivalent) return [];
-      if (hasConflict(core, need, part)) return [];
+      if (conflictReason(core, need, part)) return [];
       const check = core.checkSpecs(need, part);
       if (check.ok === false) return [];
       return [{ batch, sameModel, check }];
