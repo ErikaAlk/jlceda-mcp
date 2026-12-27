@@ -195,6 +195,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 返修时用 `occupiedZones` 填入焊接面上的夹具、线束和已安装插头，格式与接线检查相同。被占用的方向会在 `directions[].blockedBy` 列出具体障碍物，并从候选中排除。翻板后按新的焊接面重新确定占用范围。
 
+对于边缘平行 PCB 坐标轴、无圆角的矩形贴片焊盘，同面提供 `body` 后可查看 `contactMm`。从各边中点按 `widthMm` 向内检查，量到本体、占用区域或焊盘另一边为止。操作宽度超过该边长度时按零计算。填写 `minContactMm` 后排除接触长度不足的方向，其他形状和通孔列为待复核。此数值按焊盘外框估算，仍须结合阻焊开窗、端头及实际烙铁头复核。
+
 ### 接线与插拔空间
 
 用 `pcb_review_connector_access` 指定 `documentUuid`、接口位号 `designator`、操作面 `side`（1 顶面，2 底面）。按实际配合图和工具尺寸在 `zones` 中分别列出进线、插拔、紧固和解锁所需的矩形。
