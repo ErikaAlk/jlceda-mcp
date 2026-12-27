@@ -3,7 +3,7 @@ import { existsSync, readFile } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { Ajv } from 'ajv/dist/jtd.js';
+import { lcscCode } from './lcsc.js';
 
 const file = join(homedir(), '.config', 'jlceda-mcp', 'inventory.json');
 const config = z.object({
@@ -23,10 +23,6 @@ const item = z.object({
   current: z.number().nullable(), dielectric: textField, color: textField, load_cap: z.number().nullable(),
 });
 export type Stock = z.infer<typeof item>;
-export function lcscCode(input: string) {
-  const code = input.trim();
-  return /^[CcＣｃ][0-9０-９]{3,}$/.test(code) ? code.normalize('NFKC').toUpperCase() : '';
-}
 export function stockByCode(items: Stock[]) {
   const quantities = new Map<string, number>();
   for (const row of items) {
@@ -42,13 +38,25 @@ export function stockByCode(items: Stock[]) {
   };
 }
 export const inventoryConfigured = () => existsSync(file);
-const parse = new Ajv().compileParser({});
+async function loadParser() {
+  const { Ajv } = await import('ajv/dist/jtd.js');
+  return new Ajv().compileParser({});
+}
+let parser: Awaited<ReturnType<typeof loadParser>> | undefined;
 
 export async function readInventory() {
   return (await readStockSnapshot()).items;
 }
 
-export async function readStockSnapshot() {
+let inFlight: ReturnType<typeof queryStock> | undefined;
+
+export function readStockSnapshot() {
+  // 重叠请求共享一次只读查询，结束后立即释放，下一次重新读取库存。
+  return inFlight ??= queryStock().finally(() => { inFlight = undefined; });
+}
+
+async function queryStock() {
+  const parse = parser ??= await loadParser();
   const raw = await new Promise<string>((resolve, reject) => {
     readFile(file, 'utf8', (error, data) => {
       if (error) return reject(new Error(`无法读取库存配置（${error.code}）`));

@@ -1,7 +1,8 @@
 import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
-import { lcscCode, type Stock } from './inventory.js';
+import type { Stock } from './inventory.js';
+import { lcscCode } from './lcsc.js';
 
 interface Part {
   cls: string;
@@ -107,7 +108,20 @@ export function matchStock(...args: Parameters<typeof suggestStock>) {
       resolve(result);
       void worker.terminate();
     });
-    worker.once('error', () => reject(new Error('库存规格匹配失败，请检查本地匹配模块及其依赖')));
+    worker.once('error', (error: NodeJS.ErrnoException) => {
+      const reason = new Map([
+        ['ERR_WORKER_OUT_OF_MEMORY', '工作线程内存不足'],
+        ['MODULE_NOT_FOUND', '找不到本地匹配模块或其依赖'],
+        ['ERR_MODULE_NOT_FOUND', '找不到本地匹配模块或其依赖'],
+        ['ENOENT', '找不到本地匹配模块文件'],
+        ['EACCES', '没有权限读取本地匹配模块'],
+        ['EPERM', '没有权限读取本地匹配模块'],
+        ['SyntaxError', '本地匹配模块语法错误'],
+        ['TypeError', '本地匹配模块接口或数据类型不符'],
+        ['RangeError', '本地匹配模块处理的数据超出范围'],
+      ]).get(error?.code ?? error?.name ?? '');
+      reject(new Error(`库存规格匹配失败，${reason ?? '请检查本地匹配模块及其依赖'}`));
+    });
     worker.once('exit', () => {
       clearTimeout(timer);
       reject(new Error('库存规格匹配进程已退出，未返回结果'));
@@ -117,10 +131,10 @@ export function matchStock(...args: Parameters<typeof suggestStock>) {
 
 export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],
   demands: Demand[]) {
-  if (!statSync(corePath, { throwIfNoEntry: false })?.isFile()) throw new Error('找不到库存管家的本地匹配模块');
+  if (!statSync(corePath).isFile()) throw new TypeError('本地匹配模块必须是文件');
   const core: Core = createRequire(import.meta.url)(corePath);
   if (typeof core?.normalizePart !== 'function' || typeof core?.checkSpecs !== 'function') {
-    throw new Error('库存管家的本地匹配模块缺少规格核对接口');
+    throw new TypeError('库存管家的本地匹配模块缺少规格核对接口');
   }
   const stock = surplus.map(({ item, free }, index) => {
     const part = core.normalizePart({ ...item, loadCap: item.load_cap });
