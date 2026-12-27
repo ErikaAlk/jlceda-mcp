@@ -1,5 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { filterNominal, suggestStock, type StockJob } from './stock-candidates.js';
+import { filterNominal, modelCandidates, suggestStock, type StockJob } from './stock-candidates.js';
 
 const job: StockJob = workerData;
-parentPort!.postMessage(job.action === 'nominal' ? filterNominal(...job.args) : suggestStock(...job.args));
+switch (job.action) {
+  case 'nominal': parentPort!.postMessage(filterNominal(...job.args)); break;
+  case 'models': parentPort!.postMessage(modelCandidates(...job.args)); break;
+  case 'suggest': parentPort!.postMessage(suggestStock(...job.args)); break;
+}

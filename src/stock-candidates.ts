@@ -131,7 +131,31 @@ export function searchNominal(...args: Parameters<typeof filterNominal>) {
   return runStockWorker({ action: 'nominal', args });
 }
 
-type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal };
+interface ModelRequest { mpn: string; footprint: string; designator: string; value: string }
+
+export function modelCandidates(corePath: string, items: Stock[], devices: ModelRequest[]) {
+  const core = loadCore(corePath);
+  const stock = items.filter(item => item.qty > 0 && !item.lcsc.trim() && item.mpn && item.footprint)
+    .map(item => ({ item, part: normalizeForMatch(core, item) }));
+  return devices.map(device => {
+    const need = normalizeForMatch(core, device);
+    if (!need.pkg || !need.mpnReal || /^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)) return [];
+    return stock.flatMap(({ item, part }) => {
+      if (part.mpnReal !== need.mpnReal || part.pkg !== need.pkg || part.cls !== need.cls) return [];
+      if (part.valueKey && need.valueKey && part.valueKey !== need.valueKey) return [];
+      const check = core.checkSpecs(need, part);
+      if (check.ok === false) return [];
+      return [{ mpn: item.mpn, brand: item.brand, footprint: item.footprint, quantity: item.qty,
+        review: [...part.warnings, ...need.warnings, ...check.reasons] }];
+    });
+  });
+}
+
+export function searchModels(...args: Parameters<typeof modelCandidates>) {
+  return runStockWorker({ action: 'models', args });
+}
+
+type Operations = { suggest: typeof suggestStock; nominal: typeof filterNominal; models: typeof modelCandidates };
 export type StockJob = { [K in keyof Operations]: { action: K; args: Parameters<Operations[K]> } }[keyof Operations];
 
 function runStockWorker<T extends StockJob>(job: T) {
