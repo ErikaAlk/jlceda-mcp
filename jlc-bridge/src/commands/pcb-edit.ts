@@ -457,23 +457,30 @@ function deletionIds(params: DeleteParams) {
 }
 
 async function deleteVerified(service: PCB_PrimitiveVia | PCB_PrimitiveLine, params: DeleteParams,
-  label: string, check?: (item: IPCB_PrimitiveLine | IPCB_PrimitiveVia) => void) {
+  label: '走线' | '过孔', check?: (item: IPCB_PrimitiveLine | IPCB_PrimitiveVia) => void) {
   const primitiveIds = deletionIds(params);
   if (params.guard) await params.guard();
   const items = await service.get(primitiveIds);
   const found = new Set(items.map(item => item.getState_PrimitiveId()));
   const missing = primitiveIds.filter(id => !found.has(id));
   if (missing.length) throw new Error(`找不到指定${label}：${missing.join('、')}`);
+  if (items.length !== primitiveIds.length) throw new Error('读回图元数量与删除列表不符');
   for (const item of items) {
+    if (item.getState_PrimitiveType() !== (label === '走线' ? 'Line' : 'Via')) {
+      throw new Error(`图元类型与${label}不符：${item.getState_PrimitiveId()}`);
+    }
     if (item.getState_PrimitiveLock()) throw new Error(`${label}已锁定：${item.getState_PrimitiveId()}`);
     check?.(item);
   }
   if (params.guard) await params.guard();
-  if (!await service.delete(primitiveIds)) throw new Error(`删除${label}失败，请核对画布`);
+  const deleted = await service.delete(primitiveIds);
   if (params.guard) await params.guard();
-  const remaining = new Set(await service.getAllPrimitiveId());
+  const current = await service.getAllPrimitiveId();
+  if (!Array.isArray(current)) throw new Error(`无法核对${label}删除结果，请检查画布`);
+  const remaining = new Set(current);
   const failed = primitiveIds.filter(id => remaining.has(id));
   if (failed.length) throw new Error(`仍有${label}未删除：${failed.join('、')}`);
+  if (!deleted) throw new Error(`EDA 报告删除${label}失败，但已查不到目标 ID，请核对画布`);
   return { deleted: true, primitiveIds };
 }
 
