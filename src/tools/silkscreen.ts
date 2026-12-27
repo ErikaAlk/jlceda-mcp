@@ -5,13 +5,15 @@ import { z } from 'zod';
 import { BridgeLink } from '../link.js';
 import { checkedPcbCommand } from './pcb-target.js';
 
-async function reviewGerber(data: Buffer, clearance: number) {
+async function reviewGerber(data: Buffer, clearance: number, edgeClearance?: number) {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const python = process.env.JLC_GERBER_PYTHON ?? join(root, '.project', 'gerber',
     process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   if (!isAbsolute(python)) throw new Error('JLC_GERBER_PYTHON 需要解释器绝对路径');
   const stdout = await new Promise<string>((resolve, reject) => {
-    const child = execFile(python, ['-I', '-X', 'utf8', join(root, 'tools', 'gerber.py'), String(clearance)],
+    const args = ['-I', '-X', 'utf8', join(root, 'tools', 'gerber.py'), String(clearance)];
+    if (edgeClearance !== undefined) args.push(String(edgeClearance));
+    const child = execFile(python, args,
       { windowsHide: true, timeout: 90000, maxBuffer: 1024 ** 2 }, (error, stdout, stderr) => {
         if (error) return reject(new Error(`制造层检查失败，请核对本机 Gerber 依赖与图层：${stderr.trim().split('\n').at(-1) || error.code}`));
         resolve(stdout);
@@ -27,7 +29,8 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
   const documentUuid = z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB');
   server.tool('pcb_review_gerber', '只读导出当前 PCB 的 Gerber，在本机逐面检查丝印图形与阻焊开窗的间距。坐标和距离结果为毫米。', {
     documentUuid, padClearance,
-  }, async (params: { documentUuid?: string; padClearance: number }) => {
+    edgeClearance: z.number().finite().nonnegative().optional().describe('检查与板框及闭合内切口的间距 (mil)，0 检查接触和越界'),
+  }, async (params: { documentUuid?: string; padClearance: number; edgeClearance?: number }) => {
     const reply = await checkedPcbCommand(bridge, 'gerber_layers', params);
     const { base64, size, projectUuid, documentUuid } = z.object({
       base64: z.string(), size: z.number().int().positive().max(16 * 1024 ** 2),
@@ -35,7 +38,7 @@ export function registerSilkscreenTools(server: any, bridge: BridgeLink) {
     }).parse(JSON.parse(reply.content[0].text));
     const data = Buffer.from(base64, 'base64');
     if (data.length !== size) throw new Error('Gerber 数据长度不符');
-    const report = await reviewGerber(data, params.padClearance);
+    const report = await reviewGerber(data, params.padClearance, params.edgeClearance);
     return { content: [{ type: 'text' as const, text: JSON.stringify({ projectUuid, documentUuid, ...report }) }] };
   });
   server.tool('pcb_review_silkscreen', '只读核对缺失、重复和未关联元件的位号，列出可精简参数及文字冲突', {

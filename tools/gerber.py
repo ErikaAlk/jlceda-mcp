@@ -59,14 +59,66 @@ def object_area(obj, suffix):
     return area, count
 
 
-def layer(archive, suffix):
+def read_layer(archive, suffix):
     files = [f for f in archive.infolist() if PurePosixPath(f.filename).suffix.upper() == suffix]
     if len(files) != 1 or files[0].file_size > 32 * 1024**2:
         raise ValueError(f'{suffix} 层缺失、重复或超过 32 MiB')
     data = archive.read(files[0]).decode('utf-8-sig')
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        gerber = GerberFile.from_string(data)
+        return GerberFile.from_string(data)
+
+
+def board_outline(gerber):
+    paths = []
+    for obj in gerber.objects:
+        if not obj.polarity_dark or not isinstance(obj, (Line, ArcObject)):
+            raise ValueError('板框层包含无法解释为切割中心线的图形')
+        curve = obj.converted(MM)
+        points = [curve.p1, curve.p2]
+        if isinstance(curve, ArcObject):
+            segments = curve.approximate(ERROR_MM, MM)
+            if not segments or hypot(segments[-1].x2 - curve.x2, segments[-1].y2 - curve.y2) > ERROR_MM:
+                raise ValueError('板框圆弧终点与圆心或半径不符')
+            points = [curve.p1, *(s.p2 for s in segments[:-1]), curve.p2]
+        paths.append(geo.LineString(points))
+    faces, cuts, dangles, invalid = geo.polygonize_full(paths)
+    if faces.is_empty or not (cuts.is_empty and dangles.is_empty and invalid.is_empty):
+        raise ValueError('板框轮廓未闭合或存在多余线段')
+    lines = geo.MultiLineString(paths)
+    if not lines.is_simple:
+        raise ValueError('板框线段相交或重复')
+    board = geo.build_area(lines)
+    if board.is_empty or not board.is_valid:
+        raise ValueError('无法确定有效板框')
+    return board
+
+
+def check_edges(ink, board, minimum):
+    if ink.is_empty:
+        return dict(status='丝印为空', issueCount=0, issues=[])
+    parts = geo.get_parts(ink)
+    boundary = board.boundary
+    inside = geo.covers(board, parts)
+    distances = geo.distance(parts, boundary)
+    distances[~inside] = 0
+    flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
+    issues = []
+    for i in sorted(flagged, key=lambda i: (inside[i], distances[i]))[:100]:
+        part = parts[i]
+        if not inside[i]:
+            kind = '超出板框或进入内切口'
+            point = part.difference(board).representative_point()
+        else:
+            kind = '接触板边' if distances[i] == 0 else '板边间距不足' if distances[i] < minimum - 2 * ERROR_MM else '接近误差边界'
+            point = geo.Point(geo.shortest_line(part, boundary).coords[0])
+        issues.append(dict(kind=kind, distanceMm=float(distances[i]), positionMm=[point.x, point.y]))
+    return dict(status='需要复核' if issues else '未发现冲突', requiredMm=minimum,
+                minimumMm=float(distances.min()), issueCount=len(flagged), issues=issues)
+
+
+def layer(archive, suffix):
+    gerber = read_layer(archive, suffix)
     area = geo.Polygon()
     count = 0
     for dark, group in groupby(gerber.objects, key=lambda obj: obj.polarity_dark):
@@ -80,10 +132,12 @@ def layer(archive, suffix):
     return area, count
 
 
-def review(archive, silk_ext, mask_ext, minimum):
+def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum):
     ink, strokes = layer(archive, silk_ext)
     mask, openings = layer(archive, mask_ext)
     result = dict(silk=silk_ext, mask=mask_ext, silkPrimitives=strokes, maskPrimitives=openings)
+    if board is not None:
+        result['edges'] = check_edges(ink, board, edge_minimum)
     if ink.is_empty or mask.is_empty:
         return dict(result, status='丝印为空' if ink.is_empty else '阻焊开窗为空', issues=[], issueCount=0)
     regions = geo.get_parts(mask)
@@ -106,10 +160,12 @@ def review(archive, silk_ext, mask_ext, minimum):
 
 def main():
     minimum = float(sys.argv[1]) * 0.0254
+    edge_minimum = float(sys.argv[2]) * 0.0254 if len(sys.argv) > 2 else None
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as archive:
+        board = board_outline(read_layer(archive, '.GKO')) if edge_minimum is not None else None
         result = dict(requiredMm=minimum, arcToleranceMm=ERROR_MM,
-                      top=review(archive, '.GTO', '.GTS', minimum),
-                      bottom=review(archive, '.GBO', '.GBS', minimum))
+                      top=review(archive, '.GTO', '.GTS', minimum, board, edge_minimum),
+                      bottom=review(archive, '.GBO', '.GBS', minimum, board, edge_minimum))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 

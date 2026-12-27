@@ -190,6 +190,8 @@ uv pip install --python .project/gerber/Scripts/python.exe -r tools/gerber-requi
 检查时先处理每个光圈内部的透明孔，再按曝光顺序合成整层，保留孔内已有的独立图形。整圆描线按实际线宽计算内外边界，线宽达到直径时覆盖圆心。
 矩形光圈直线按矩形平移经过的范围计算。带孔光圈描线、非圆光圈圆弧等无法核对的图形会中止检查并指出图层。
 
+传入 `edgeClearance`（mil）可按 `.GKO` 的切割中心线检查板边，设为 0 时检查接触和越界。支持直线、圆弧、凹边和闭合内切口。未闭合或相交的轮廓会中止检查。分别查看 `top.edges` 和 `bottom.edges`，每面按连通的丝印区域计数，优先列出越界区域。板边结果与阻焊开窗的 `issueCount` 分开统计。
+
 ### 创建过孔
 
 `pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。
