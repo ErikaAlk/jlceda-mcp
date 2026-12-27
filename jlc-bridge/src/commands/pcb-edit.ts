@@ -348,11 +348,18 @@ export async function relocateComponent(params: {
   };
 }
 
-export async function selectComponent(params: { designator: string }): Promise<any> {
-  const api = edaApi();
-  if (!api?.pcb_SelectControl?.selectByDesignator) throw new Error('这版 嘉立创EDA 不支持按位号选中');
-  await api.pcb_SelectControl.selectByDesignator(params.designator);
-  return { selected: params.designator };
+export async function selectComponent(params: { designator: string; guard: () => Promise<unknown> }) {
+  if (typeof params.guard !== 'function') throw new Error('请先指定选中元件的目标 PCB');
+  const { id } = await findComponentRow(params.designator);
+  const selection = edaApi().pcb_SelectControl;
+  await params.guard();
+  if (!await selection.clearSelected()) throw new Error('EDA 未能清空当前选区');
+  await params.guard();
+  if (!await selection.doSelectPrimitives([id])) throw new Error('EDA 未能选中指定元件');
+  await params.guard();
+  const ids: string[] = await selection.getAllSelectedPrimitives_PrimitiveId();
+  if (ids.length !== 1 || ids[0] !== id) throw new Error('当前选区与指定元件不符，请核对画布');
+  return { selected: params.designator, primitiveId: id };
 }
 
 export async function deleteSelected(): Promise<any> {

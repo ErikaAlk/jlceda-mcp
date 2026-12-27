@@ -38,12 +38,9 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   },
     (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
 
-  server.tool('pcb_select_component', '在编辑器中选中元件', {
-    designator: z.string().describe('元件位号'),
-  }, async ({ designator }: { designator: string }) => {
-    const data = await bridge.command('select_component', { designator });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+  server.tool('pcb_select_component', '按位号查找唯一元件，替换当前选区并读回图元编号', {
+    documentUuid: move.shape.documentUuid, designator: move.shape.designator,
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'select_component', params));
 
   server.tool('pcb_delete_selected', '删除当前选中的对象', {}, async () => {
     const data = await bridge.command('delete_selected');
