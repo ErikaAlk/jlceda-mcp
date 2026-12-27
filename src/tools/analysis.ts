@@ -286,6 +286,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     });
   server.tool('pcb_verify_nets', '从目标 PCB 或同板原理图页开始，按位号和引脚编号逐一核对网络。返回差异，完成后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
+    view: z.enum(['differences', 'unmapped']).default('differences').describe('查看网络差异或没有参与引脚比对的焊盘'),
   }, args => bridge.withinSession(async () => {
     const context = z.object({
       projectUuid: z.string().min(1),
@@ -323,13 +324,24 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     const { parts } = await readDesign(bridge, source.netlist);
     const { pads, totalPads } = z.object({
       totalPads: z.number(),
-      pads: z.array(z.object({ designator: field, padNumber: field, net: field })),
+      pads: z.array(z.object({ designator: field, padNumber: field, net: field,
+        primitiveId: z.string().min(1), parentPrimitiveId: field, layer: size, x: size, y: size,
+        hole: z.object({ metallization: z.boolean() }).nullable(),
+      })),
     }).parse(await checked('get_pads_checked', { limit: Number.MAX_SAFE_INTEGER }));
     await verify(args.documentUuid, 3);
     if (pads.length !== totalPads || !parts.length || !pads.length) throw new Error('缺少完整网表或焊盘');
     const { pins, issues } = comparePins(parts, pads);
-    return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid, pageUuid,
-      pins, totalPads, verified: issues.length === 0 });
+    const unmapped = pads.filter(p => !p.designator || (!p.padNumber && !p.net)).map(p => {
+      const mechanical = !p.net && !p.parentPrimitiveId && p.hole?.metallization === false;
+      return { ...p, requiresReview: !mechanical, reason: mechanical ? '独立无网络非金属化孔' :
+        !p.designator ? '缺少元件位号，核对接线焊盘或测试点用途' : '缺少焊盘编号和网络，核对机械固定用途' };
+    });
+    const unmappedReviewCount = unmapped.filter(p => p.requiresReview).length;
+    const summary = { projectUuid: start.projectUuid, documentUuid: args.documentUuid, pageUuid,
+      pins, totalPads, comparedPads: totalPads - unmapped.length, unmappedPads: unmapped.length, unmappedReviewCount,
+      differences: issues.length, view: args.view, verified: issues.length === 0 && !unmappedReviewCount };
+    return args.view === 'unmapped' ? result(unmapped, args, summary) : result(issues, args, summary);
   }));
 
   server.tool('sch_trace_pin', '按位号和引脚号查询同一网络的全部引脚，支持离线网表。', {

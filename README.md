@@ -92,6 +92,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 复查连接时，打开目标 PCB 或同板原理图页，向 `pcb_verify_nets` 传入 PCB 的 `documentUuid`。从 PCB 开始时会打开同板第一张原理图页读取网表，完成后停在目标 PCB。返回的 `pageUuid` 标明读取网表时的图页。工具按位号和引脚编号核对网络名称，包括大小写和空网络，列出映射差异。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
 
+查看 `comparedPads`、`unmappedPads` 和 `unmappedReviewCount`。用 `view: "unmapped"` 分页核对未参与比对的焊盘，坐标单位为 mil。独立无网络非金属化孔单列说明，其他未比对焊盘会使 `verified` 为 false。检查接线焊盘、测试点和固定脚用途，另查 `differences` 中的网络差异数量。
+
 ### 原理图引脚连线
 
 `sch_connect_pins` 在创建导线前根据网表核对两个引脚及可选的 `net`。已有网络名不一致，或无法在网表中唯一定位引脚时，工具会停止写入。扩展模式需更新扩展包。
