@@ -157,6 +157,10 @@ const HANDLERS: Record<string, Handler> = {
     if (typeof p.guard !== 'function') throw new Error('请先指定自动避让的目标 PCB');
     return autoSilkscreen({ ...p, designatorsOnly: true });
   },
+  auto_silkscreen_planned: p => {
+    if (typeof p.guard !== 'function' || !Array.isArray(p.expectedMoves)) throw new Error('请指定目标 PCB 和预览移动清单');
+    return autoSilkscreen({ ...p, designatorsOnly: true });
+  },
   auto_silkscreen_checked: p => {
     if (typeof p.guard !== 'function') throw new Error('请先指定自动避让的目标 PCB');
     return autoSilkscreen({ ...p, designatorsOnly: true });

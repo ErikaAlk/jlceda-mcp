@@ -32,7 +32,7 @@
 
 核对目标 PCB 和工艺要求，将同一个 `padClearance`（mil）传给丝印检查与移动工具。用 `pcb_review_silkscreen` 检查位号完整性、重复文字和可精简参数，按工程要求传入 `minFontSize`、`minLineWidth`。再用 `pcb_get_silkscreens` 开启 `includeConflicts` 定位问题。
 
-指定 `documentUuid`，根据装配视角选择 `allowedRotations`，用 `pcb_preview_silkscreen` 预览。逐项核对建议外框与所属器件、相邻引脚和板边的关系。确认可以修改且建议位置无歧义后，使用相同参数调用 `pcb_auto_silkscreen`，将实际位置与预览逐项比对。核对所属引脚后再用 `pcb_move_silkscreen` 调整单条标注。空间不足时预留标注区域或用短引线，保持字高和笔画符合工艺要求。锁定项仍冲突时保留锁定并记录位置。
+指定 `documentUuid`，根据装配视角选择 `allowedRotations`，按器件间距限制 `maxRadius`，用 `pcb_preview_silkscreen` 预览。逐项核对建议外框与所属器件、相邻引脚和板边的关系。确认可以修改且建议位置无歧义后，沿用预览参数，将返回的 `moves` 原样传入 `pcb_auto_silkscreen` 的 `expectedMoves`。方案变化时重新预览，中途停止时先重新读取画布。核对所属引脚后再用 `pcb_move_silkscreen` 调整单条标注。空间不足时预留标注区域或用短引线，保持字高和笔画符合工艺要求。锁定项仍冲突时保留锁定并记录位置。
 
 复查 `unresolved`、全板文字外框与 DRC。制造前逐面叠看丝印、阻焊开窗、焊盘和板框，检查封装线、极性图形和标志，确保没有覆盖焊盘、开窗或跨过槽孔。再单独查看丝印层，检查裁切和可读性，确认装配后关键提示可见。仅有文字检查结果时，图形丝印和制造层仍待核验。
 
