@@ -232,6 +232,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 复用接线检查的 `occupiedZones`，按观察面传入已安装的端子、插头和线束投影，尺寸与偏移使用毫米。逐脚查看 `matches[].blockedBy`，按实际插线状态确认极性和功能标注仍然可读。
 
+无位号的独立接线焊盘用 `pcb_review_wire_labels`。指定 `documentUuid`、丝印层 `layer`、`maxDistance` 和 `padClearance`（mil）。从 `pcb_verify_nets` 的 `unmapped` 视图取得焊盘编号 `primitiveId`，在 `labels` 中逐项填写 `padId`、`expectedNet` 和 `text`。复核另一面焊盘、网络不符、同名标注和相邻焊盘歧义。
+
 工具按完整文字匹配，区分大小写。`reviewCount` 统计需要复核的标注，`nearby` 列出同一元件上更近或等距的焊盘。`uncheckedPads` 列出检查清单未涉及的焊盘，核对是否遗漏必要信息。组名、引线标注、封装图形和实际插接方向需另行核对。
 
 给 `pcb_review_silkscreen` 传入 `requiredTexts` 可以在精简前后核对必要信息。例如 `[{"text":"REV A"},{"text":"GND","layer":3,"count":2}]` 表示两面合计一条 REV A，顶面两条 GND。按完整文字区分大小写，结果包含实际数量、图元、冲突和复核原因。匹配的必要文字从可精简参数中排除。清单仅用于本次检查，不会锁定图元。
