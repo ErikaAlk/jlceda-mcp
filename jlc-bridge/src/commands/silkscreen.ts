@@ -374,13 +374,7 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
 }
 
-/**
- * 自动挪丝印避让。
- *
- * 注意：旧版这里调了一个从来没定义过的 round3()，所以这个命令一被调用就是
- * ReferenceError —— 也就是说 pcb_auto_silkscreen 这个工具从来没成功跑过。
- * round3 现在在 util.ts 里。
- */
+/** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
   maxMoves?: number;
   step?: number;
@@ -400,7 +394,7 @@ export async function autoSilkscreen(params?: {
     includeConflicts: true,
   });
   const items: any[] = Array.isArray(silkResult?.silkscreens) ? silkResult.silkscreens : [];
-  if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [] };
+  if (items.length === 0) return { total: 0, moved: 0, improved: 0, skipped: 0, details: [], remainingConflicts: 0, unresolved: [] };
 
   const { pads, vias } = await collectAllObstacles();
   const boardBox = (await getBoardBoundingBox()) || undefined;
@@ -448,6 +442,10 @@ export async function autoSilkscreen(params?: {
     const oy: number = item.y;
     const orot: number = item.rotation;
     const originalScore = score(primitiveId, item.bbox);
+    if (!originalScore) {
+      skipped++;
+      continue;
+    }
 
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
     const angles = Array.from(new Set([orot, ...angleCandidates]));
@@ -467,12 +465,14 @@ export async function autoSilkscreen(params?: {
       }
     }
 
-    if (best.score < originalScore) {
+    if (best.score === 0) {
       const silk = rowsById.get(primitiveId);
       if (!silk) throw new Error(`丝印 ${primitiveId} 在查询结果里却没有对应的图元对象`);
       await writeMove(silk.row, { x: best.x, y: best.y, rotation: best.rotation });
       moved += 1;
-      fixedBoxes.set(primitiveId, candidateBox(item, best.x, best.y, best.rotation));
+      const actual = await primitiveBox('移动后的丝印', primitiveId);
+      if (score(primitiveId, actual) !== 0) throw new Error(`丝印 ${primitiveId} 实际外框仍有冲突，已停止自动避让`);
+      fixedBoxes.set(primitiveId, actual);
       details.push({
         ...describeItem(item),
         from: { x: ox, y: oy, rotation: orot, score: originalScore },
@@ -488,5 +488,10 @@ export async function autoSilkscreen(params?: {
     }
   }
 
-  return { total: sorted.length, moved, improved: moved, skipped, details };
+  const final = moved ? await getSilkscreens({ onlyConflicted: true }) : silkResult;
+  const unresolved = final.silkscreens.filter((item: any) => item.hasConflict).map((item: any) => ({
+    ...describeItem(item), layer: item.layer, locked: item.locked, conflicts: item.conflicts,
+  }));
+  return { total: sorted.length, moved, improved: moved, skipped, details,
+    remainingConflicts: unresolved.length, unresolved };
 }
