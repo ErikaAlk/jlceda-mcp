@@ -167,6 +167,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 单排端子或排针可按物理顺序传入连续的 `padNumbers`，并填写针距 `rowPitchMm`。查看 `rowGeometry` 中的相邻焊盘中心距、首尾跨度与引脚跨度。计算时使整排首尾连线的中点重合，逐脚扣除偏离理想位置和孔中心偏移所需的余量。按每行的 `requiredHoleMm` 复核。多排结构、定位柱与安装公差需要结合实物另验。
 
+按有效脚长和截面分组，传入 `projection` 核对焊脚伸出量。`lead` 为从安装侧板面到脚尖的长度，需扣除垫高，`board` 为成品板厚，`allowed` 为满足手焊和背面空间要求的伸出范围。三项均用 `{min, max}` 给出毫米上下限。`leadProjection` 用最短脚减最厚板、最长脚减最薄板，分别检查能否露出足够长度、是否超出背面空间。另查焊点高度和剪脚工具空间。
+
 ### 手焊工具空间
 
 `pcb_review_solder_access` 指定 `documentUuid`、元件位号 `designator` 和焊接面 `side`（1 顶面，2 底面）。根据实际烙铁头或吸锡带填写操作宽度 `widthMm` 和从焊盘边缘向外的检查长度 `reachMm`。各方向按 PCB 坐标表示，翻板后注意观察方向。
