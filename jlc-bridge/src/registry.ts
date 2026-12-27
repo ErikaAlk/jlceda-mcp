@@ -131,6 +131,7 @@ const HANDLERS: Record<string, Handler> = {
   // PCB 写
   move_component: (p) => moveComponent(p as any),
   batch_move_verified: p => batchMove(p as any),
+  preview_batch_move: p => batchMove(p as any, true),
   relocate_component: (p) => relocateComponent(p as any),
   relocate_component_verified: checkedRelocation,
   relocate_component_with_readback: checkedRelocation,

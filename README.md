@@ -32,6 +32,8 @@ npm run build:all
 
 `pcb_batch_move` 在清单外填写 `documentUuid`。写入前检查全组位号、重复项、坐标和锁定状态。逐件移动后读回实际位置，见 `placements`。执行途中发生错误会停止，已移动的元件保留当前位置。重新读取画布后再处理剩余元件。
 
+先用相同参数调用 `pcb_preview_batch_move`。逐件检查 `locked`、`unchanged` 以及各焊盘的 `connections`。预览列出 EDA 返回的连接图元，包含横穿焊盘的线段。另查目标位置间距和铺铜。已布线的器件先用 `pcb_preview_relocation` 复核断线清单。
+
 `pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
 
 指定 `nets` 时，`netsWithoutSegments` 列出在所选层没有匹配直线的网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。

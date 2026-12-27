@@ -22,10 +22,14 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');
   componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_with_readback');
 
-  server.tool('pcb_batch_move', '批量移动元件，预先核对全组位号与锁定状态，逐件读回，出错时停止并需检查画布', {
+  const batch = {
     documentUuid: move.shape.documentUuid,
     moves: z.array(move.omit({ documentUuid: true })).min(1).describe('移动列表 [{designator, x, y, rotation?}]'),
-  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
+  };
+  server.tool('pcb_preview_batch_move', '只读核对批量移动的位号、锁定和焊盘连接风险，未检查目标位置间距', batch,
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'preview_batch_move', params));
+  server.tool('pcb_batch_move', '批量移动元件，预先核对全组位号与锁定状态，逐件读回，出错时停止并需检查画布', batch,
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
 
   server.tool('pcb_select_component', '在编辑器中选中元件', {
     designator: z.string().describe('元件位号'),

@@ -128,7 +128,7 @@ async function moveKnown(row: IPCB_PrimitiveComponent, params: {
 export async function batchMove(params: {
   moves: (ComponentMove & { designator: string })[];
   guard: () => Promise<unknown>;
-}) {
+}, preview = false) {
   if (typeof params.guard !== 'function' || !params.moves?.length) throw new Error('请指定目标 PCB 和移动清单');
   const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
   const index = new Map<string, IPCB_PrimitiveComponent[]>();
@@ -147,10 +147,36 @@ export async function batchMove(params: {
     const rows = index.get(designator);
     if (rows?.length !== 1) throw new Error(`元件 ${designator} 不存在或位号不唯一`);
     const [row] = rows;
-    if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
+    if (!preview && row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
     placement(row);
     return { row, designator, move: readComponentMove(item) };
   });
+  if (preview) {
+    const rows = [];
+    for (const { row, designator, move } of plan) {
+      await params.guard();
+      const from = placement(row);
+      const to = { ...move, rotation: move.rotation ?? from.rotation };
+      const unchanged = samePlacement(from, to);
+      const primitiveId = row.getState_PrimitiveId();
+      const connections = [];
+      if (!unchanged) {
+        const pins: IPCB_PrimitiveComponentPad[] | undefined =
+          await edaApi().pcb_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId);
+        for (const pin of pins ?? []) {
+          const items = await pin.getConnectedPrimitives(false);
+          if (items.length) connections.push({
+            padId: pin.getState_PrimitiveId(), net: pin.getState_Net(),
+            items: items.map(item => ({ id: item.getState_PrimitiveId(), type: item.getState_PrimitiveType() })),
+          });
+        }
+      }
+      rows.push({ designator, primitiveId, from, to, unchanged, locked: row.getState_PrimitiveLock(), connections });
+    }
+    await params.guard();
+    return { rows, reviewCount: rows.filter(row => row.locked || row.connections.length).length,
+      note: '连接按焊盘列出，包含穿过焊盘的走线。另查目标位置间距、板边和铺铜。' };
+  }
   const placements = [];
   for (const { row, designator, move } of plan) {
     await params.guard();
