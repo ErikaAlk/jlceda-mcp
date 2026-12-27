@@ -7,6 +7,7 @@ interface Part {
   pkg: string;
   key: string;
   valueKey: string;
+  mpnReal: string;
   unitAssumed: boolean;
   warnings: string[];
 }
@@ -40,9 +41,10 @@ export function suggestStock(corePath: string, inventory: Stock[], reserved: Map
   const requests = demands.map((demand, index) => {
     const need = core.normalizePart(demand);
     const candidates = stock.flatMap(batch => {
-      const { part, item, free } = batch;
+      const { part, free } = batch;
       if (!free || !need.pkg || need.pkg !== part.pkg || need.cls !== part.cls) return [];
-      const sameModel = !!demand.mpn && demand.mpn.trim().toUpperCase() === item.mpn.trim().toUpperCase();
+      const sameModel = !!need.mpnReal && !/^(NA|NONE|NULL|TBD|DNP|UNKNOWN)$/.test(need.mpnReal)
+        && need.mpnReal === part.mpnReal;
       const equivalent = ['R', 'C', 'L', 'XTAL'].includes(need.cls) &&
         !!need.valueKey && need.key === part.key && !need.unitAssumed && !part.unitAssumed;
       if (!sameModel && !equivalent) return [];
