@@ -114,7 +114,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 调用 `pcb_preview_relocation`，例如 `{"designator":"R1","x":700,"y":300}`，单位为 mil。查看受影响的走线 ID、网络、层和锁定状态。预览只读，`canMove` 仅表示锁定检查结果。确认后使用 `pcb_relocate_component`，再检查目标间距和需要重布的网络。
 
-位置不变且角度相同（含整圈旋转）时，预览和搬迁均返回 `unchanged: true`，保留原有走线。
+预览、移动和搬迁均可传入 `documentUuid`。把预览返回的文档标识传给搬迁工具，可以防止切换 PCB 后误操作其他板子。执行时也会核对当前工程与文档。位置不变且角度相同（含整圈旋转）时，预览和搬迁均返回 `unchanged: true`，保留原有走线。
 
 ### 常用工具
 
