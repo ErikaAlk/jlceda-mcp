@@ -158,6 +158,7 @@ def drill_layers(archive):
 
 def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=None, drill_minimum=None):
     ink, strokes = layer(archive, silk_ext)
+    tree = geo.STRtree(geo.get_parts(ink))
     mask, openings = layer(archive, mask_ext)
     result = dict(silk=silk_ext, mask=mask_ext, silkPrimitives=strokes, maskPrimitives=openings)
     if board is not None:
@@ -165,10 +166,10 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=Non
     if drills:
         result['drills'] = {
             name: dict(primitives=count, requiredMm=drill_minimum, absoluteModeAfterHeader=notice,
-                       **check_openings(ink, holes, drill_minimum, '钻孔层为空'))
+                       **check_openings(tree, holes, drill_minimum, '钻孔层为空'))
             for name, (holes, count, notice) in drills.items()
         }
-    result.update(check_openings(ink, mask, minimum, '阻焊开窗为空'))
+    result.update(check_openings(tree, mask, minimum, '阻焊开窗为空'))
     checks = {'阻焊开窗': result}
     if board is not None:
         checks['板边'] = result['edges']
@@ -177,21 +178,29 @@ def review(archive, silk_ext, mask_ext, minimum, board, edge_minimum, drills=Non
     return result
 
 
-def check_openings(ink, mask, minimum, empty):
-    if ink.is_empty or mask.is_empty:
-        return dict(status='丝印为空' if ink.is_empty else empty, issues=[], issueCount=0)
+def check_openings(tree, mask, minimum, empty):
+    if not len(tree) or mask.is_empty:
+        return dict(status='丝印为空' if not len(tree) else empty, issues=[], issueCount=0)
     regions = geo.get_parts(mask)
-    distances = geo.distance(regions, ink)
+    nearest = tree.geometries.take(tree.nearest(regions))
+    distances = geo.distance(regions, nearest)
     flagged = (distances <= minimum + 2 * ERROR_MM).nonzero()[0]
     issues = []
     for index in flagged[distances[flagged].argsort(kind='stable')[:100]]:
         distance = float(distances[index])
         opening = regions[index]
-        overlap = opening.intersection(ink)
-        point = overlap.representative_point() if not overlap.is_empty else geo.Point(geo.shortest_line(opening, ink).coords[0])
+        area = 0.0
+        if distance == 0:
+            # 一个开窗可能同时覆盖多条互不相连的笔画。
+            hits = tree.geometries.take(tree.query(opening, predicate='intersects'))
+            overlap = geo.union_all(geo.intersection(hits, opening))
+            point = overlap.representative_point()
+            area = overlap.area
+        else:
+            point = geo.Point(geo.shortest_line(opening, nearest[index]).coords[0])
         kind = '接触或重叠' if distance == 0 else '间距不足' if distance < minimum - 2 * ERROR_MM else '接近误差边界'
         issues.append(dict(kind=kind, distanceMm=distance, positionMm=[point.x, point.y],
-                           openingBoundsMm=opening.bounds, overlapMm2=overlap.area))
+                           openingBoundsMm=opening.bounds, overlapMm2=area))
     return dict(status='需要复核' if issues else '未发现冲突', minimumMm=float(distances.min()),
                 issueCount=len(flagged), issues=issues)
 
