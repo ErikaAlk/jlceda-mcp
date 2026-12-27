@@ -114,9 +114,9 @@ jlc-bridge/build/jlc-bridge.eext
 
 选料时先调用 `inventory_search`，例如 `{"footprint":"0603","keyword":"10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
 
-`inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。相同名称仍需按实物核对尺寸、脚序和手焊空间。
+`inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。`inventory_devices` 只累计符合筛选条件的数量，同时检查同料号的全部在库批次。出现规格差异时在 `conflictingBatches` 列出明细。相同名称仍需按实物核对尺寸、脚序和手焊空间。
 
-`device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页，数量相同时保留原顺序。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录时 `inventory` 为 `null`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
+`device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录或同料号在库批次规格冲突时 `inventory` 为 `null`，冲突原因见 `stockConflicts`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
 
 用 `inventory_bom` 核对当前工程，或传入 `netlist` 离线网表 JSON 原文。例如 `{"boards":5,"issuesOnly":true}` 检查五块板。工具排除明确标为不安装或不加入 BOM 的元件，合并同一立创料号后计算已确认的缺料数量 `confirmedShortage`。无法匹配的需求单列为 `uncheckedQuantity`，这些行的库存和缺口均为 `null`，需要按规格人工核对。查询不会预留或扣减库存。
 
@@ -126,7 +126,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 配置 `corePath` 后，`inventory_search` 和 `inventory_devices` 可按标称值筛选。例如 `{"nominal":{"cls":"C","value":1e-7}}` 查找 100 nF（0.1 µF）的电容。R、C、L、XTAL 依次使用欧姆、法拉、亨利、赫兹。工具按 12 位有效数字比较，跳过需要猜测单位的库存。可叠加封装关键词、数量及额定参数限制。
 
-配置 `corePath` 后，`inventory_bom` 也会检查原料号库存与工程规格的已知冲突。同一料号有在库批次的标称值、颜色或额定参数不符合需求时，该位号转入待核对清单。查看 `stockConflicts` 中的位号与原因。参数缺失、封装和引脚仍需单独确认。
+`inventory_bom` 发现同料号在库批次的型号、封装、品牌或规格记录互相矛盾时，将相关位号转入待核对清单。配置 `corePath` 后还会检查库存与工程的标称值、颜色及额定参数。查看 `stockConflicts` 中的位号与原因。参数缺失、封装和引脚仍需单独确认。
 
 配置 `corePath` 后，`device_search` 还会在本机比对缺少立创料号的库存。类别、厂家型号和封装匹配且没有已知规格冲突时，`modelCandidate.batches` 列出待核对批次。已确认数量相同时优先显示有候选的器件。候选数量不计入 `inventory`，同一库存批次可能匹配多个器件，选用前请核对品牌、封装、参数和引脚。
 
