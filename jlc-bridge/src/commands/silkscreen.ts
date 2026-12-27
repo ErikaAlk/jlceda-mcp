@@ -317,6 +317,10 @@ export async function reviewPinLabels(params: {
   if (new Set(pads.map(p => p.parentPrimitiveId)).size !== 1) throw new Error('接口位号对应多个元件');
   const boxes = new Map(obstacles.pads.map(pad => [pad.primitiveId, pad.box]));
   const pins = pads.map(pad => ({ ...pad, padNumber: String(pad.padNumber) }));
+  const requested = new Set(params.labels.map(label => label.padNumber));
+  if (requested.size !== params.labels.length) throw new Error('检查清单中存在重复的焊盘编号');
+  const uncheckedPads = pins.filter(pin => !requested.has(pin.padNumber))
+    .map(({ primitiveId, padNumber, net }) => ({ primitiveId, padNumber, net }));
   function distanceTo(box: Box, pin: typeof pins[number]) {
     const target = boxes.get(pin.primitiveId);
     if (!target) throw new Error('焊盘列表已变化，请重新检查');
@@ -346,7 +350,7 @@ export async function reviewPinLabels(params: {
   });
   await params.guard();
   return { designator: params.designator, layer: params.layer, maxDistance: params.maxDistance,
-    padClearance: result.padClearance, rows, reviewCount: rows.filter(row => row.reasons.length).length };
+    padClearance: result.padClearance, rows, uncheckedPads, reviewCount: rows.filter(row => row.reasons.length).length };
 }
 
 export async function reviewSilkscreen(params: { guard?: Guard; padClearance?: number; minFontSize?: number; minLineWidth?: number }) {
