@@ -165,6 +165,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 当匹配批次的同一料号出现多个不同的非空型号或封装时，该料号单列在 `conflictingBatches`，逐批显示数量，暂不用于放置。`total` 和 `nextOffset` 按待核对的料号计算，包含这些冲突项。即使 `rows` 为空也应检查下一页。
 
+每个绑定的 `footprintNameMatches` 仅比较 EDA 和已填写的库存封装名称。缺少任一侧名称时为 null。名称不同可能源于尺寸后缀或命名习惯，按实物与封装图核对尺寸、脚数、间距和方向后再放置。
+
 ### 手焊插装检查
 
 调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。

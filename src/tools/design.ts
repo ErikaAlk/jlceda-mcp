@@ -96,10 +96,17 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
           symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
         const devices = entries.filter(entry => device.safeParse(entry.symbol).success && device.safeParse(entry.footprint).success &&
           deviceCode(entry) === code)
-          .map(({ uuid, libraryUuid, name, symbol, footprint }) => ({ device: { uuid, libraryUuid }, name, symbol, footprint }));
+          .map(({ uuid, libraryUuid, name, symbol, footprint }) => {
+            const label = z.object({ name: z.string().nullish() }).parse(footprint).name;
+            const footprintNameMatches = !label?.trim() || !footprints.length ? null :
+              footprints.every(value => stockKey(value) === stockKey(label));
+            return { device: { uuid, libraryUuid }, name, symbol, footprint, footprintNameMatches };
+          });
         const review = [];
         if (!devices.length) review.push('当前检索未找到该料号的完整符号与封装绑定，请按型号核对');
         if (batches.some(row => !row.footprint.trim())) review.push('部分库存批次未填写封装，请按实物和器件图纸核对');
+        if (devices.some(d => d.footprintNameMatches === false)) review.push('EDA 与库存封装名称不同，请核对尺寸、脚数、间距和方向');
+        if (footprints.length && devices.some(d => d.footprintNameMatches === null)) review.push('EDA 未提供封装名称，请按封装标识核对');
         rows.push({ code, available, devices, review, models, footprints });
       }
       const uncoded = matches.filter(row => !lcscCode(row.lcsc));
