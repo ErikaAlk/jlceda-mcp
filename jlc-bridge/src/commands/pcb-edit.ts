@@ -435,12 +435,46 @@ export async function createVia(params: {
     diameter: read.getState_Diameter(), viaType: read.getState_ViaType(), primitiveLock: read.getState_PrimitiveLock() };
 }
 
-export async function deleteVia(params: any): Promise<any> {
-  const api = edaApi();
-  if (!api?.pcb_PrimitiveVia?.delete) throw new Error('这版 嘉立创EDA 不支持删除过孔');
-  const primitiveIds = parsePrimitiveIds(params);
-  const ok = await api.pcb_PrimitiveVia.delete(primitiveIds as any);
-  return { deleted: Boolean(ok), primitiveIds: toArray(primitiveIds) };
+interface DeleteParams {
+  primitiveIds?: unknown;
+  primitiveId?: unknown;
+  id?: unknown;
+  guard?: () => Promise<unknown>;
+}
+
+function deletionIds(params: DeleteParams) {
+  const values = params.primitiveIds ?? [params.primitiveId ?? params.id];
+  if (!Array.isArray(values) || !values.length || values.some(id => typeof id !== 'string' || !id.trim())) {
+    throw new Error('请提供非空图元 ID 列表');
+  }
+  const ids: string[] = values.map(id => id.trim());
+  if (new Set(ids).size !== ids.length) throw new Error('删除列表中有重复图元 ID');
+  return ids;
+}
+
+async function deleteVerified(service: PCB_PrimitiveVia | PCB_PrimitiveLine, params: DeleteParams,
+  label: string, check?: (item: IPCB_PrimitiveLine | IPCB_PrimitiveVia) => void) {
+  const primitiveIds = deletionIds(params);
+  if (params.guard) await params.guard();
+  const items = await service.get(primitiveIds);
+  const found = new Set(items.map(item => item.getState_PrimitiveId()));
+  const missing = primitiveIds.filter(id => !found.has(id));
+  if (missing.length) throw new Error(`找不到指定${label}：${missing.join('、')}`);
+  for (const item of items) {
+    if (item.getState_PrimitiveLock()) throw new Error(`${label}已锁定：${item.getState_PrimitiveId()}`);
+    check?.(item);
+  }
+  if (params.guard) await params.guard();
+  if (!await service.delete(primitiveIds)) throw new Error(`删除${label}失败，请核对画布`);
+  if (params.guard) await params.guard();
+  const remaining = new Set(await service.getAllPrimitiveId());
+  const failed = primitiveIds.filter(id => remaining.has(id));
+  if (failed.length) throw new Error(`仍有${label}未删除：${failed.join('、')}`);
+  return { deleted: true, primitiveIds };
+}
+
+export function deleteVia(params: DeleteParams) {
+  return deleteVerified(edaApi().pcb_PrimitiveVia, params, '过孔');
 }
 
 // ─── 禁布区 / 铺铜 ───
