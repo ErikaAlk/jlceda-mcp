@@ -178,6 +178,7 @@ jlc-bridge/build/jlc-bridge.eext
 用 `pcb_review_connector_access` 指定 `documentUuid`、接口位号 `designator`、操作面 `side`（1 顶面，2 底面）。按实际配合图和工具尺寸在 `zones` 中分别列出进线、插拔、紧固和解锁所需的矩形。
 
 每个区域填写用途 `purpose` 和定位焊盘 `padNumber`。从焊盘外框中心沿 PCB 坐标轴偏移 `dxMm`、`dyMm` 得到区域中心，`widthMm`、`heightMm` 分别为沿 X、Y 的尺寸。所有输入均为毫米，底面也沿用 PCB 坐标。返回的 `boundsMil` 可直接与画布坐标比较。邻件和其他焊盘的外框只作二维筛查，另核实插头、外壳和工具的完整运动。
+当操作面与安装面不同时，`reasons` 会提示核实实际插接方向，所有区域仍按指定面检查并列入复核数量。
 
 ### 走线查询
 

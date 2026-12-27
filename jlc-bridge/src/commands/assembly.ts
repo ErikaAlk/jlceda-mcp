@@ -57,8 +57,9 @@ export async function connectorAccess(params: {
     const boundsMil = { minX: x - hx, maxX: x + hx, minY: y - hy, maxY: y + hy };
     return { ...zone, anchorId: anchor.primitiveId, boundsMil, ...obstacles(boundsMil, assembly, exclude) };
   });
-  return { designator, side, componentLayer: assembly.target.layer, rows,
-    reviewCount: rows.filter(row => row.components.length || row.pads.length).length,
+  const reasons = side === assembly.target.layer ? [] : ['操作面与元件安装面不同，请核对反向安装及实际插接方向'];
+  return { designator, side, componentLayer: assembly.target.layer, rows, reasons,
+    reviewCount: rows.filter(row => reasons.length || row.components.length || row.pads.length).length,
     note: '二维检查不包含目标接口自身、外壳或其他插头的配合件。请另查高度、工具转动、线束弯曲和插拔路径。' };
 }
 
