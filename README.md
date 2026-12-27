@@ -154,6 +154,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 指定 `documentUuid` 后，用 `pcb_preview_silkscreen` 只读预览位号避让。`planned` 是建议移动数量，`details` 列出图层、原位置、建议位置和外框，`currentConflicts` 保留当前画布上的冲突。检查位号与元件的对应关系后，用相同参数调用 `pcb_auto_silkscreen`。执行时会根据当时的画布重新计算。
 
+预览和自动避让可传入 `allowedRotations`，例如 `[0, 90]`。只在允许的角度中选择移动目标，相同位置按列表顺序尝试。没有合适位置时保留原位，未发生冲突的文字保持原方向。
+
 手动移动仅接受未锁定的可见丝印。工具会在写入前检查目标外框与焊盘的距离，写入后再读取实际外框复核。
 
 自动避让仅写入通过全部外框检查的位置。无法消除冲突时保留原位置。移动后按实际外框重新检查，`remainingConflicts` 统计仍有冲突的文字数量，`unresolved` 列出这些文字和受影响的图元。

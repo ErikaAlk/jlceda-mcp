@@ -151,6 +151,10 @@ const HANDLERS: Record<string, Handler> = {
     if (typeof p.guard !== 'function') throw new Error('请先指定预览丝印的目标 PCB');
     return autoSilkscreen({ ...p, designatorsOnly: true, preview: true });
   },
+  auto_silkscreen_oriented: p => {
+    if (typeof p.guard !== 'function' || !p.allowedRotations) throw new Error('请指定目标 PCB 和允许的阅读角度');
+    return autoSilkscreen({ ...p, designatorsOnly: true });
+  },
   auto_silkscreen_checked: p => {
     if (typeof p.guard !== 'function') throw new Error('请先指定自动避让的目标 PCB');
     return autoSilkscreen({ ...p, designatorsOnly: true });

@@ -485,6 +485,7 @@ function candidateBox(item: any, x: number, y: number, rotation: number): Box {
 /** 仅在目标位置通过全部几何检查时移动。 */
 export async function autoSilkscreen(params?: {
   preview?: boolean;
+  allowedRotations?: number[];
   padClearance?: number;
   guard?: Guard;
   designatorsOnly?: boolean;
@@ -497,6 +498,11 @@ export async function autoSilkscreen(params?: {
   const maxMoves = Math.max(1, Math.floor(toFinite(params?.maxMoves, 80)));
   const step = Math.max(2, toFinite(params?.step, 12));
   const maxRadius = Math.max(step, toFinite(params?.maxRadius, 96));
+  const allowed = params?.allowedRotations;
+  if (allowed !== undefined && (!Array.isArray(allowed) || !allowed.length ||
+      allowed.some(angle => ![0, 90, 180, 270].includes(angle)))) {
+    throw new Error('请从 0、90、180、270 度中选择允许的位号阅读角度');
+  }
   const angleCandidates =
     Array.isArray(params?.tryAngles) && params!.tryAngles!.length > 0
       ? params!.tryAngles!.map((a) => toFinite(a, 0))
@@ -562,7 +568,7 @@ export async function autoSilkscreen(params?: {
     }
 
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
-    const angles = Array.from(new Set([orot, ...angleCandidates]));
+    const angles = Array.from(new Set(allowed ?? [orot, ...angleCandidates]));
 
     search: for (let radius = 0; radius <= maxRadius; radius += step) {
       for (const [dx, dy] of directions) {
