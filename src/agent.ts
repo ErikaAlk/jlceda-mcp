@@ -80,7 +80,7 @@ interface StepLog {
   durationMs: number;
 }
 
-function buildToolRegistry(bridge: BridgeLink): AgentTool[] {
+function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
   const simple = (name: string, action: string, description: string) => ({
     name, description,
     input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
@@ -422,7 +422,19 @@ export async function runAgent(
 
   const model = process.env.AGENT_MODEL ?? 'claude-sonnet-4-20250514';
   const client = new Anthropic({ apiKey });
-  const tools = buildToolRegistry(bridge);
+  const target = await bridge.command('design_context') as {
+    projectUuid: string; document?: { uuid: string; documentType: number };
+  };
+  if (!target.projectUuid || !target.document?.uuid || target.document.documentType !== 3) {
+    throw new Error('请打开目标 PCB 后启动代理');
+  }
+  const projectUuid = target.projectUuid;
+  const documentUuid = target.document.uuid;
+  const tools = buildToolRegistry({
+    command: (action, params = {}) => bridge.command('pcb_agent_checked', {
+      action, params, projectUuid, documentUuid,
+    }),
+  });
 
   const anthropicTools: Anthropic.Tool[] = tools.map((t) => ({
     name: t.name,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import cadquery as cq
 import trimesh
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, box
 
 
 def prism(polygon, z, height):
@@ -80,6 +80,16 @@ def build(params):
             ceiling - floor + 2 * wall + 2)
         base = base.union(cq.Workplane("XY", origin=(x, y, floor)).circle(radius).extrude(below)).cut(drill)
         lid = lid.union(cq.Workplane("XY", origin=(x, y, 0)).circle(radius).extrude(ceiling)).cut(drill)
+    for cut in params["lidOpenings"]:
+        x, y = cut["x"], cut["y"]
+        w, h = cut["width"] / 2, cut["height"] / 2
+        window = box(x - w, y - h, x + w, y + h)
+        if not inner.contains(window) or any(window.distance(c) <= r for c, r in posts):
+            raise ValueError("上盖开口超出内壁或与螺丝柱相交")
+        before = lid.val().Volume()
+        lid = lid.cut(prism(window, ceiling - 1, wall + 2))
+        if not isclose(before - lid.val().Volume(), 4 * w * h * wall, rel_tol=1e-6):
+            raise ValueError("上盖开口重叠或未贯通")
     return base, lid
 
 

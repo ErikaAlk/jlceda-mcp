@@ -6,6 +6,7 @@
 // 所以下面每个入口都先 ensureSchematicActive()。
 
 import { edaApi, delay, errText } from '../eda';
+import { openDocument } from './pcb-edit';
 import { readFirstNumberValue, readFirstStringValue } from './util';
 
 /** EDMT_EditorDocumentType.SCHEMATIC_PAGE */
@@ -61,8 +62,14 @@ async function ensureSchematicActive(): Promise<{ switched: boolean; pageUuid: s
     throw new Error('当前打开的不是原理图页，而且这个工程里没找到原理图。先在 EDA 里打开原理图再试。');
   }
 
-  await api.dmt_EditorControl.openDocument(pageUuid);
-  await waitUntilLoaded(pageUuid);
+  if (api.dmt_EditorControl.waitForDocumentReady) {
+    await openDocument({ uuid: pageUuid });
+  } else {
+    await api.dmt_EditorControl.openDocument(pageUuid);
+    await waitUntilLoaded(pageUuid);
+  }
+  const ready = await api.dmt_SelectControl.getCurrentDocumentInfo();
+  if (ready?.uuid !== pageUuid || ready.documentType !== DOCTYPE_SCHEMATIC_PAGE) throw new Error('未能激活目标原理图页');
   return { switched: true, pageUuid };
 }
 
@@ -116,6 +123,7 @@ async function waitUntilLoaded(pageUuid: string): Promise<void> {
     previous = count;
     await delay(POLL_MS);
   }
+  if (previous !== 0) throw new Error('原理图尚未加载完成');
 }
 
 /** 元件上的自定义属性（值/精度/耐压这些）都在 otherProperty 里，EDA 没有 getState_Value() */
@@ -470,20 +478,8 @@ export async function runSchDrc(params: { strict?: boolean }): Promise<any> {
   const { switched } = await ensureSchematicActive();
 
   const strict = params?.strict !== false;
-  try {
-    const verbose = await api.sch_Drc.check(strict, false, true);
-    if (Array.isArray(verbose)) {
-      return {
-        passed: verbose.length === 0,
-        totalCount: verbose.length,
-        issues: verbose,
-        switchedToSchematic: switched || undefined,
-      };
-    }
-    return { passed: Boolean(verbose), switchedToSchematic: switched || undefined };
-  } catch {
-    // 详细模式不被支持时退回布尔模式
-    const ok = await api.sch_Drc.check(strict, false, false);
-    return { passed: Boolean(ok), switchedToSchematic: switched || undefined };
-  }
+  const issues = await api.sch_Drc.check(strict, false, true);
+  if (!Array.isArray(issues)) throw new Error('原理图 DRC 未返回检查明细');
+  return { passed: issues.length === 0, totalCount: issues.length, issues,
+    switchedToSchematic: switched || undefined };
 }

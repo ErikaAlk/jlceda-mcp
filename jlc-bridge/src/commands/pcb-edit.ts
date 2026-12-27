@@ -5,7 +5,7 @@
 // 不同 EDA 小版本之间变过，多边形对象的构造方式也有两套（createPolygon / 直接给数组），
 // 试一遍是唯一能跨版本工作的做法。别「优化」成只试一种。
 
-import { edaApi, delay } from '../eda';
+import { edaApi } from '../eda';
 import { primitiveBox } from './pcb-state';
 import {
   getPrimitiveId,
@@ -59,6 +59,7 @@ async function writeComponentMove(
   designator: string,
   row: IPCB_PrimitiveComponent,
   move: ComponentMove,
+  guard?: () => Promise<unknown>,
 ): Promise<number> {
   // getAll 给的对象本来就是异步模式。同步模式下 reset() 和 setState_* 每改一个字段都会调一次 done()，同样不 await
   row.toAsync();
@@ -71,11 +72,13 @@ async function writeComponentMove(
   row.setState_X(move.x);
   row.setState_Y(move.y);
   if (move.rotation !== undefined) row.setState_Rotation(move.rotation);
+  if (guard) await guard();
   await row.done();
   return row.getState_Rotation();
 }
 
 export async function moveComponent(params: {
+  guard?: () => Promise<unknown>;
   designator: string;
   x: number;
   y: number;
@@ -83,7 +86,7 @@ export async function moveComponent(params: {
 }): Promise<any> {
   const move = readComponentMove(params);
   const { row } = await findComponentRow(params.designator);
-  const rotation = await writeComponentMove(params.designator, row, move);
+  const rotation = await writeComponentMove(params.designator, row, move, params.guard);
   return { moved: params.designator, x: move.x, y: move.y, rotation };
 }
 
@@ -103,6 +106,7 @@ export async function moveComponent(params: {
  * 移动失败时一条走线都还没删。
  */
 export async function relocateComponent(params: {
+  guard?: () => Promise<unknown>;
   designator: string;
   x: number;
   y: number;
@@ -162,10 +166,16 @@ export async function relocateComponent(params: {
       `连到 ${params.designator} 焊盘上的走线被锁定：${locked.join('、')}。解锁之后再搬，这次没有删任何走线，元件也没动`,
     );
   }
-  const rotation = await writeComponentMove(params.designator, targetRow, move);
+  const rotation = await writeComponentMove(params.designator, targetRow, move, params.guard);
 
-  if (lines.size > 0) await api.pcb_PrimitiveLine.delete([...lines.keys()]);
-  if (arcs.size > 0) await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
+  if (lines.size > 0) {
+    if (params.guard) await params.guard();
+    await api.pcb_PrimitiveLine.delete([...lines.keys()]);
+  }
+  if (arcs.size > 0) {
+    if (params.guard) await params.guard();
+    await api.pcb_PrimitiveArc.delete([...arcs.keys()]);
+  }
   const deletedTracks = tracks.map((t) => t.getState_PrimitiveId());
   const uniqueNets = Array.from(
     new Set(pins.map((pin) => pin.getState_Net() ?? '').filter(Boolean)),
@@ -574,8 +584,15 @@ export async function openDocument(params: { uuid: string }): Promise<any> {
   if (!api?.dmt_EditorControl?.openDocument) throw new Error('这版 嘉立创EDA 不支持切换文档');
   const uuid = String(params?.uuid || '').trim();
   if (!uuid) throw new Error('需要 uuid');
-  await api.dmt_EditorControl.openDocument(uuid);
-  await delay(500); // 等文档加载，后面紧接着读数据的场景很常见
+  const control = api.dmt_EditorControl;
+  const tab = await control.openDocument(uuid);
+  if (!tab) throw new Error('文档打开失败');
+  if (control.waitForDocumentReady && !(await control.waitForDocumentReady(tab, 20000))) {
+    throw new Error('文档尚未就绪');
+  }
+  await control.activateDocument(tab);
+  const current = await api.dmt_SelectControl.getCurrentDocumentInfo();
+  if (current?.uuid !== uuid) throw new Error('活动文档与请求不符');
   return { opened: uuid };
 }
 

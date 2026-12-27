@@ -46,11 +46,12 @@ export interface BrokerHandle {
 }
 
 /**
- * 嘉立创EDA 客户端的渲染进程实际是从 pro.lceda.cn 载入的（离线包则是 app:// 或 file://），
+ * 嘉立创EDA 3.2.166 的本地工程使用 https://client，在线编辑器使用 pro.lceda.cn，
  * 所以它带的 Origin 是个 https 来源，不放进白名单会被下面的网页拦截规则误伤。
  * 这几个是从安装目录的 app.js 里查出来的，不是猜的。
  */
 const EDA_ORIGINS = [
+  'https://client',
   'https://pro.lceda.cn',
   'https://lceda.cn',
   'https://pro.easyeda.com',

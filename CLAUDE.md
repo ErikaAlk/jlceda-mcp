@@ -5,6 +5,8 @@
 
 ## 两个组件
 
+专业版 4.1.140 的命令行窗口通过 `eda_sessions`、`eda_select_session` 绑定。服务调用 `jlc-bridge/dist/session.js` 中的同一份命令注册表，构建时需安装两个目录的依赖。命令行窗口的来源包含会话标识，不向 WebSocket 开放通配来源。自动布局和布线启动后通过 `pcb_job` 读回状态。导入旧工程后检查泪滴网络，重建铺铜并重新运行 DRC。该版本中多边形的 discretize 尚不可用，板框读取保留原始弧段。
+
 | 目录 | 是什么 | 跑在哪 |
 |---|---|---|
 | `src/` | MCP server + 内嵌 broker | Claude Code 起的 node 进程 |

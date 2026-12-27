@@ -43,10 +43,31 @@ import {
 } from './commands/pcb-edit';
 import { autoSilkscreen, getSilkscreens, moveSilkscreen } from './commands/silkscreen';
 import { getNetlist, getSchematicState, runSchDrc } from './commands/schematic';
+import { assertTarget, designCommands } from './commands/design';
 
 type Handler = (params: Record<string, any>) => Promise<any> | any;
 
 const HANDLERS: Record<string, Handler> = {
+  ...designCommands,
+  pcb_agent_checked: async ({ action, params, projectUuid, documentUuid }) => {
+    if (!projectUuid || !documentUuid || !Object.prototype.hasOwnProperty.call(HANDLERS, action) || action === 'pcb_agent_checked') {
+      throw new Error('代理动作或目标无效');
+    }
+    const guard = () => assertTarget({ projectUuid, documentUuid }, 3);
+    if (['open_document', 'get_netlist', 'run_sch_drc'].includes(action)) {
+      const ctx = await designCommands.design_context({}) as {
+        projectUuid: string; boards: any[]; document?: { uuid: string };
+      };
+      const board = ctx.boards.find((b: any) => b.pcb?.uuid === documentUuid);
+      const belongs = (id: string | undefined) => id === documentUuid ||
+        board?.schematic?.page?.some((v: any) => v.uuid === id);
+      if (ctx.projectUuid !== projectUuid || !board || !belongs(ctx.document?.uuid) ||
+          (action === 'open_document' && !belongs(params.uuid))) {
+        throw new Error('只能打开目标板的文档');
+      }
+    } else await guard();
+    return HANDLERS[action]({ ...params, guard });
+  },
   // 链路自检
   ping: () => {
     const hub = getHub();

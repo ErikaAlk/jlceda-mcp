@@ -1,0 +1,251 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { BridgeLink } from '../link.js';
+
+const page = {
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(200).default(40),
+};
+type Page = { offset: number; limit: number };
+function result<T>(rows: T[], { offset, limit }: Page, summary: object) {
+  const data = {
+    ...summary, total: rows.length, offset,
+    nextOffset: offset + limit < rows.length ? offset + limit : null,
+    rows: rows.slice(offset, offset + limit),
+  };
+  return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
+}
+
+const source = {
+  netlist: z.string().min(1).optional().describe('离线分析时传入 JLCEDA 网表 JSON 原文，省略时读取当前工程并按需切换原理图'),
+};
+const field = z.union([z.string(), z.number(), z.boolean()]).nullish()
+  .transform(value => String(value ?? '').trim());
+const document = z.object({
+  components: z.record(z.object({
+    props: z.object({
+      Designator: field, Value: field, Name: field, DeviceName: field, Mounted: field,
+      FootprintName: field, Footprint: field,
+      Manufacturer: field, 'Manufacturer Part': field, Supplier: field,
+      'Supplier Part': field, 'Add into BOM': field,
+    }),
+    pinInfoMap: z.record(z.object({ number: field, name: field, net: field })),
+  })),
+});
+const order = new Intl.Collator('en', { numeric: true }).compare;
+
+async function readDesign(bridge: BridgeLink, netlist?: string) {
+  const live = netlist === undefined
+    ? z.object({ netlist: z.string(), switchedToSchematic: z.boolean().optional() })
+      .parse(await bridge.command('get_netlist', { type: 'JLCEDA', raw: true }))
+    : undefined;
+  const { components } = document.parse(JSON.parse(live ? live.netlist : netlist!));
+  const parts = Object.entries(components).map(([id, { props, pinInfoMap }]) => ({
+    id, props, designator: props.Designator,
+    pins: Object.values(pinInfoMap),
+  }));
+  parts.sort((a, b) => order(a.designator, b.designator));
+  return {
+    parts,
+    meta: { source: live ? 'EDA' : 'JSON', switchedToSchematic: !!live?.switchedToSchematic,
+      componentCount: parts.length },
+  };
+}
+
+type Endpoint = { id: string; designator: string; pin: string; pinName: string; net: string };
+const size = z.number().finite();
+const board = z.object({ tracks: z.array(z.object({
+  primitiveId: z.string(), net: z.string(), layer: size, width: size.nonnegative(),
+  startX: size, startY: size, endX: size, endY: size,
+})) });
+
+export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
+  server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
+    ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
+  }, args => bridge.withinSession(async () => {
+    const context = z.object({
+      projectUuid: z.string().min(1),
+      document: z.object({ uuid: z.string().min(1), documentType: z.number() }),
+      boards: z.array(z.object({
+        pcb: z.object({ uuid: z.string() }).nullish(),
+        schematic: z.object({ page: z.array(z.object({ uuid: z.string() })) }).nullish(),
+      })),
+    });
+    const current = async () => context.parse(await bridge.command('design_context'));
+    const start = await current();
+    const match = start.boards.find(b => b.pcb?.uuid === args.documentUuid);
+    if (start.document.documentType !== 1 ||
+        !match?.schematic?.page.some(p => p.uuid === start.document.uuid)) {
+      throw new Error('请先打开目标 PCB 所属的原理图页');
+    }
+    async function verify(uuid: string) {
+      const now = await current();
+      if (now.projectUuid !== start.projectUuid || now.document.uuid !== uuid) {
+        throw new Error('工程或文档已切换，核对终止');
+      }
+    }
+    const { parts } = await readDesign(bridge);
+    await verify(start.document.uuid);
+    await bridge.command('open_document', { uuid: args.documentUuid });
+    await verify(args.documentUuid);
+    const { pads, totalPads } = z.object({
+      totalPads: z.number(),
+      pads: z.array(z.object({ designator: field, padNumber: field, net: field })),
+    }).parse(await bridge.command('get_pads', { limit: Number.MAX_SAFE_INTEGER }));
+    await verify(args.documentUuid);
+    if (pads.length !== totalPads || !parts.length || !pads.length) throw new Error('缺少完整网表或焊盘');
+    type Pair = { designator: string; pin: string; schematic: string[]; pcb: string[] };
+    const index = new Map<string, Pair>();
+    function record(designator: string, pin: string, net: string, side: 'schematic' | 'pcb') {
+      const key = JSON.stringify([designator, pin]);
+      if (!index.has(key)) index.set(key, { designator, pin, schematic: [], pcb: [] });
+      index.get(key)![side].push(net);
+    }
+    let pins = 0;
+    for (const part of parts) for (const pin of part.pins) {
+      record(part.designator, pin.number, pin.net, 'schematic');
+      pins++;
+    }
+    if (!pins) throw new Error('网表缺少引脚');
+    for (const pad of pads) {
+      if (pad.designator && (pad.padNumber || pad.net)) record(pad.designator, pad.padNumber, pad.net, 'pcb');
+    }
+    const issues = [...index.values()].filter(row => !row.designator || !row.pin ||
+      row.schematic.length !== 1 || !row.pcb.length || row.pcb.some(n => n !== row.schematic[0]));
+    return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid,
+      pins, totalPads, verified: issues.length === 0 });
+  }));
+
+  server.tool('sch_trace_pin', '按位号和引脚号查询同一网络的全部引脚，支持离线网表。', {
+    ...source, ...page, designator: z.string().trim().min(1), pin: z.string().trim().min(1),
+  }, async args => {
+    const { parts, meta } = await readDesign(bridge, args.netlist);
+    const hits = parts.filter(p => p.designator.toUpperCase() === args.designator.toUpperCase());
+    if (hits.length !== 1) throw new Error(`位号 ${args.designator} 匹配到 ${hits.length} 个元件，需要唯一位号`);
+    const pins = hits[0].pins.filter(p => p.number === args.pin);
+    if (pins.length !== 1) throw new Error(`引脚号 ${args.pin} 匹配到 ${pins.length} 个引脚，需要唯一引脚号`);
+    const [pin] = pins;
+    const peers: Endpoint[] = [];
+    if (pin.net) {
+      for (const part of parts) {
+        for (const other of part.pins) {
+          if (other !== pin && other.net === pin.net) {
+            peers.push({ id: part.id, designator: part.designator, pin: other.number,
+              pinName: other.name, net: other.net });
+          }
+        }
+      }
+    }
+    return result(peers, args, { ...meta, designator: hits[0].designator, pin });
+  });
+
+  server.tool('sch_review_nets', '筛选单引脚网络、无网络记录的引脚和重复位号，供人工复核。', {
+    ...source, ...page, kind: z.enum(['single', 'unnamed', 'duplicate']).optional(),
+  }, async args => {
+    const { parts, meta } = await readDesign(bridge, args.netlist);
+    const nets = new Map<string, Endpoint[]>();
+    const refs = new Map<string, string[]>();
+    const unnamed: Endpoint[] = [];
+    for (const { id, designator, pins } of parts) {
+      const ref = designator.toUpperCase();
+      if (ref) {
+        if (!refs.has(ref)) refs.set(ref, []);
+        refs.get(ref)!.push(id);
+      }
+      for (const { number, name, net } of pins) {
+        const end = { id, designator, pin: number, pinName: name, net };
+        if (!net) unnamed.push(end);
+        else {
+          if (!nets.has(net)) nets.set(net, []);
+          nets.get(net)!.push(end);
+        }
+      }
+    }
+    const single = [...nets.values()].filter(group => group.length === 1).flat();
+    const duplicate = [...refs].filter(([, ids]) => ids.length > 1);
+    const rows = [
+      ...duplicate.map(([designator, ids]) => ({ kind: 'duplicate', designator, ids })),
+      ...single.map(pin => ({ kind: 'single', ...pin })),
+      ...unnamed.map(pin => ({ kind: 'unnamed', ...pin })),
+    ];
+    return result(rows.filter(r => !args.kind || r.kind === args.kind), args, {
+      ...meta, netCount: nets.size, single: single.length, unnamed: unnamed.length,
+      duplicate: duplicate.length, note: '网表未记录网络的引脚可能有意留空，需核对原理图。',
+    });
+  });
+
+  server.tool('sch_get_bom', '按规格、封装和料号分组统计物料，支持搜索位号、型号和供应商料号。', {
+    ...source, ...page, search: z.string().trim().min(1).optional(),
+    missingSupplierPart: z.boolean().default(false),
+  }, async args => {
+    const { parts, meta } = await readDesign(bridge, args.netlist);
+    const groups = new Map<string, { fields: Record<string, string>; designators: string[] }>();
+    let excluded = 0;
+    let missingDesignator = 0;
+    for (const { id, designator, props: p } of parts) {
+      if (['no', 'false', '0'].includes(p['Add into BOM'].toLowerCase())) { excluded++; continue; }
+      if (!designator) { missingDesignator++; continue; }
+      const fields = { name: p.Name, device: p.DeviceName, value: p.Value,
+        footprint: p.FootprintName, footprintId: p.Footprint, mounted: p.Mounted,
+        manufacturer: p.Manufacturer, mpn: p['Manufacturer Part'],
+        supplier: p.Supplier, supplierPart: p['Supplier Part'] };
+      if (args.missingSupplierPart && fields.supplierPart) continue;
+      const key = fields.mpn || fields.supplierPart || (fields.value && fields.footprintId)
+        ? JSON.stringify(fields) : JSON.stringify([id]);
+      if (!groups.has(key)) groups.set(key, { fields, designators: [] });
+      groups.get(key)!.designators.push(designator);
+    }
+    const query = args.search?.toLowerCase();
+    const rows = [...groups.values()].filter(g => !query ||
+      [...g.designators, ...Object.values(g.fields)].some(v => v.toLowerCase().includes(query)))
+      .map(g => ({ ...g.fields, designators: g.designators, quantity: g.designators.length }))
+      .sort((a, b) => b.quantity - a.quantity);
+    return result(rows, args, { ...meta, excluded, missingDesignator,
+      quantity: rows.reduce((n, g) => n + g.quantity, 0) });
+  });
+
+  server.tool('pcb_route_stats', '按网络和层统计直线走线长度、线宽和段数，筛选小于指定线宽的线段。请先打开 PCB。', {
+    ...page, nets: z.array(z.string().min(1)).min(1).optional(),
+    layer: z.number().int().positive().optional(), unit: z.enum(['mil', 'mm']).default('mm'),
+    minWidth: z.number().finite().positive().optional().describe('线宽门限，单位由 unit 指定'),
+    detail: z.boolean().default(false).describe('逐段返回图元 ID 和坐标，设定门限时仅列出低于门限的线段'),
+  }, async args => {
+    const { tracks } = board.parse(await bridge.command('get_tracks', {}));
+    const scale = args.unit === 'mm' ? 0.0254 : 1;
+    const convert = (v: number) => Number((v * scale).toFixed(10));
+    const groups = new Map<string, { net: string; layer: number; length: number;
+      segments: number; widths: Set<number>; narrow: number }>();
+    const nets = new Set(args.nets);
+    const details = [];
+    let length = 0, segments = 0, narrow = 0;
+    for (const t of tracks) {
+      if (!t.net || (nets.size && !nets.has(t.net)) ||
+          (args.layer !== undefined && args.layer !== t.layer)) continue;
+      const key = JSON.stringify([t.net, t.layer]);
+      if (!groups.has(key)) groups.set(key, { net: t.net, layer: t.layer, length: 0,
+        segments: 0, widths: new Set(), narrow: 0 });
+      const g = groups.get(key)!;
+      const distance = Math.hypot(t.endX - t.startX, t.endY - t.startY);
+      g.length += distance;
+      length += distance;
+      segments++;
+      g.segments++;
+      g.widths.add(convert(t.width));
+      const below = args.minWidth !== undefined && t.width * scale < args.minWidth;
+      if (below) {
+        narrow++;
+        g.narrow++;
+      }
+      if (args.detail && (args.minWidth === undefined || below)) {
+        details.push({ primitiveId: t.primitiveId, net: t.net, layer: t.layer,
+          width: convert(t.width), length: convert(distance),
+          start: [convert(t.startX), convert(t.startY)], end: [convert(t.endX), convert(t.endY)] });
+      }
+    }
+    const rows = [...groups.values()].sort((a, b) => b.length - a.length)
+      .map(g => ({ ...g, length: convert(g.length), widths: [...g.widths].sort((a, b) => a - b) }));
+    const summary = { unit: args.unit, length: convert(length), segments, narrow,
+      minWidth: args.minWidth, note: '只统计带网络名的直线，圆弧和过孔未计入长度。' };
+    return args.detail ? result(details, args, summary) : result(rows, args, summary);
+  });
+}

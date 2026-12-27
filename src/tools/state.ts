@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { BridgeLink } from '../link.js';
+import { sessions } from '../session.js';
 
 const json = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
 });
 
 export function registerStateTools(server: any, bridge: BridgeLink) {
+  server.tool('eda_sessions', '列出本机 EDA 4.1.140 打开的工程和会话 ID', {}, async () => json(await sessions()));
+  server.tool('eda_select_session', '将本 MCP 进程绑定到指定的 EDA 窗口。传 null 返回扩展桥接模式。', {
+    sessionId: z.string().min(1).nullable(),
+  }, async ({ sessionId }: { sessionId: string | null }) => json(await bridge.selectSession(sessionId)));
   server.tool('pcb_get_state', '获取 PCB 完整状态（元件、网络、板框等）', {}, async () => {
     return json(await bridge.command('get_state'));
   });
@@ -95,6 +100,10 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
   // 正好用来分辨「是 EDA 没连上」还是「命令本身失败」。
   server.tool('bridge_status', '查看桥接链路状态（不需要 EDA 在线也能用）', {}, async () => {
     const status = bridge.status();
+    if (bridge.sessionId) {
+      const target = (await sessions()).find(s => s.sessionId === bridge.sessionId);
+      return json({ transport: 'CLI', sessionId: bridge.sessionId, target, connected: target?.status === 'alive' });
+    }
     return json({
       ...status,
       brokerRole: status.brokerRole === 'owner' ? '本进程在当 broker' : '连到别的进程的 broker',

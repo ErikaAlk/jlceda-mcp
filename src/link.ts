@@ -8,6 +8,7 @@
 //  3. 连不上时报的是「怎么修」，不是 ECONNREFUSED。
 
 import WebSocket from 'ws';
+import { invoke, sessions } from './session.js';
 import { randomUUID } from 'node:crypto';
 import { startBroker, type BrokerHandle } from './broker.js';
 import {
@@ -39,6 +40,29 @@ export interface LinkStatus {
 }
 
 export class BridgeLink {
+  private target = process.env.JLC_EDA_SESSION;
+  private groups = 0;
+
+  async withinSession<T>(work: () => Promise<T>) {
+    this.groups++;
+    try { return await work(); }
+    finally { this.groups--; }
+  }
+
+  get sessionId() { return this.target; }
+
+  async selectSession(id: string | null) {
+    if (this.groups) throw new Error('连续操作尚未结束，无法切换会话');
+    if (id === null) {
+      this.target = undefined;
+      return { transport: 'WebSocket' };
+    }
+    const session = (await sessions()).find(item => item.sessionId === id && item.status === 'alive');
+    if (!session) throw new Error('指定的 EDA 会话尚未就绪或已关闭');
+    if (this.groups) throw new Error('连续操作尚未结束，无法切换会话');
+    this.target = id;
+    return session;
+  }
   private ws: WebSocket | null = null;
   private connecting: Promise<void> | null = null;
   private pending = new Map<string, Pending>();
@@ -69,6 +93,7 @@ export class BridgeLink {
   }
 
   async command(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    if (this.target) return invoke(this.target, action, params);
     await this.ensureConnected();
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {

@@ -11,6 +11,8 @@ uv pip install --python .project/cad/Scripts/python.exe cadquery==2.8.0 shapely=
 
 ## 调用 pcb_create_enclosure
 
+在已打开的 PCB 上可传 `"board":{"documentUuid":"当前 PCB 标识","mountingHole":3.2,"postDiameter":6}`。自动识别单条闭合直线多边形以及直径相差不超过 0.01 毫米的非金属化圆孔。多段圆弧板框请自行提供毫米顶点。上盖开孔可传 `"lidOpenings":[{"x":15.24,"y":14,"width":12,"height":8}]`，位置为开孔中心。上盖及侧壁开孔应计入插头外壳与拔插空间。
+
 从 PCB 设计取实际板框、安装孔和接口位置。`pcb_get_state` 的 `boardBounds` 根据元件范围估算，无法反映准确板边。所有参数使用毫米，EDA 的 mil 数值乘以 0.0254。以 PCB 顶面为 z = 0，向上为正。
 
 ```json

@@ -16,6 +16,9 @@ import { registerAdvancedTools } from './tools/advanced.js';
 import { registerSchematicTools } from './tools/schematic.js';
 import { registerAgentTools } from './tools/agent.js';
 import { registerCalculatorTools } from './tools/calculators.js';
+import { registerAnalysisTools } from './tools/analysis.js';
+import { registerDesignTools } from './tools/design.js';
+import { registerEnclosureTools } from './tools/enclosure.js';
 
 // stdout 是 MCP 的协议通道，往里写一个字节都会让 Claude Code 解析失败。
 // 所有日志一律走 stderr。
@@ -37,6 +40,9 @@ async function main() {
   registerSchematicTools(server, bridge);
   registerAgentTools(server, bridge);
   registerCalculatorTools(server);
+  registerAnalysisTools(server, bridge);
+  registerDesignTools(server, bridge);
+  registerEnclosureTools(server, bridge);
 
   // 先把 broker 拉起来再接 stdio —— 这样 EDA 那边的扩展在用户
   // 敲第一条命令之前就已经连上了，第一次调用不用等建链。

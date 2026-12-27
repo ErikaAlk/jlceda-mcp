@@ -1,19 +1,30 @@
 # jlceda-mcp
 
-把 嘉立创EDA 专业版接到 Claude Code：读 PCB / 原理图、移元件、走线、打过孔、铺铜、
-跑 DRC、排丝印，全都可以让 AI 直接做。
+通过 MCP 在嘉立创 EDA 专业版中选器件、绘制原理图、导入 PCB、布局布线、复查设计，并导出可打印的外壳。
 
 ```
 Claude Code ⇄ mcp-server（内含 broker） ⇄ 嘉立创EDA 的 JLC MCP 扩展
 ```
 
-只有两段，不需要额外启动任何东西：起 Claude Code 就等于起了桥接服务。
+启动 MCP 服务会同时启动本机桥接。4.1.140 还可以通过 EDA 自带的命令行选定工程窗口。
 
 ---
 
 ## 快速开始
 
-### 1. 装扩展（只做一次）
+在仓库根目录构建服务和扩展。
+
+```powershell
+npm ci
+npm --prefix jlc-bridge ci
+npm run build:all
+```
+
+### 1. 选定 EDA 连接方式
+
+**专业版 4.1.140** 打开目标工程，完成第 2 步后调用 `eda_sessions`，再用 `eda_select_session` 指定对应的 `sessionId`。此模式直接调用本机 EDA，跳过扩展安装。会话绑定在当前 MCP 进程，窗口重新打开后要重新选择。也可以设置环境变量 `JLC_EDA_SESSION` 和 `JLC_EDA_CLI`，分别指定会话 ID 和可执行文件。传入 `{"sessionId":null}` 切回扩展。
+
+**扩展模式** 适用于 3.2.166 等使用 WebSocket 桥接的窗口。
 
 嘉立创EDA → 顶部菜单 **高级 → 扩展管理器 → 导入**，选：
 
@@ -62,7 +73,17 @@ jlc-bridge/build/jlc-bridge.eext
 
 ## 它能做什么
 
-38 个工具，Claude 直接调用：
+### 从原理图到外壳
+
+1. 用 `design_context` 读取目标工程、板子和文档标识。在已有工程中用 `design_new_board` 新建原理图和 PCB。用 `pcb_open_document` 切换到所需的图页。写入前保存工程副本。
+2. 用 `device_search` 和 `device_get` 核对型号、封装与引脚，调用 `sch_place_device`、`sch_get_pins`、`sch_connect_pins` 放置与连接器件。用 `sch_get_wires` 定位导线，`sch_remove_primitive` 会删除整个导线组或器件。运行 `sch_run_drc`、`sch_review_nets`、`sch_trace_pin` 和 `sch_get_bom` 复核，再用 `design_save` 保存。
+3. 打开 PCB 后调用 `pcb_import_schematic`。默认由编辑器显示变更。4.1.140 传入 `apply` 会自动应用全部变更，清单中的位号、引脚和网络仅供写入后核对。检查新器件位置及原有走线、泪滴的网络。
+4. 用 `pcb_create_outline` 建立板框，`pcb_mounting_hole` 添加安装孔。`pcb_get_outline` 读取实际板边。坐标和线宽使用 mil。用 `pcb_batch_move` 摆放器件，`pcb_route_pads` 连接同网络焊盘。4.1.140 支持 `pcb_auto_layout` 和 `pcb_auto_route`，用 `pcb_job` 等待任务完成。
+5. 用 `pcb_rebuild_copper` 重建覆铜，`removeIslands: true` 同时关闭保留孤岛。结合 `pcb_run_drc` 和 `pcb_route_stats` 修正连接及间距，检查通过后保存。用 [pcb_create_enclosure](docs/enclosure.md) 输出 STEP、STL。载流、温升和机械配合仍需实测。
+
+复查连接时，打开原理图页，向 `pcb_verify_nets` 传入同板 PCB 的 `documentUuid`。它会核对引脚和焊盘的网络名称，包括大小写和空网络，列出缺失或重复映射。独立安装孔等没有位号的焊盘不参与比对。物理通断仍由 DRC 检查。
+
+### 常用工具
 
 | 组 | 工具 |
 |---|---|
@@ -142,6 +163,10 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ---
 
 ## 更新记录
+
+### 未发布
+
+增加指定工程窗口、器件库、原理图编辑、布线、覆铜重建和外壳生成。修复半离线客户端连接及错误文档上的 PCB 检查，展开分组的 DRC 结果。
 
 ### 未发布
 

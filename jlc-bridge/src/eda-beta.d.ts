@@ -2,6 +2,14 @@
 // resources/app/assets/pro-api/<版本>/api-types.d.ts 里有，标的是 @beta。
 // 照那份声明原样补上，只补用到的。
 
+interface ISCH_PrimitiveComponentPin {
+  getState_NoConnected(): boolean;
+}
+
+interface ILIB_DeviceSearchItem {
+  otherProperty?: Record<string, boolean | number | string | undefined>;
+}
+
 interface IPCB_PrimitiveString {
   /** 将异步图元重置为当前画布状态 */
   reset(): Promise<IPCB_PrimitiveString>;

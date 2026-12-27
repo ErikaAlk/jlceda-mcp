@@ -430,62 +430,31 @@ export async function getNetPrimitives(params: { net: string }): Promise<any> {
 
 export async function runDRC(): Promise<any> {
   const api = edaApi();
-  if (!api?.pcb_Drc?.check && !api?.pcb_Drc?.runDrc) {
-    throw new Error('这版 嘉立创EDA 不支持 DRC');
-  }
+  const doc = await api.dmt_SelectControl.getCurrentDocumentInfo();
+  if (doc?.documentType !== 3) throw new Error('运行 PCB DRC 前请先打开 PCB 文档');
+  const issues = await api.pcb_Drc.check(true, false, true);
+  if (!Array.isArray(issues)) throw new Error('PCB DRC 未返回检查明细');
 
-  let passed: boolean | undefined;
-  let issues: any[] = [];
-
-  if (api?.pcb_Drc?.check) {
-    try {
-      const verbose = await api.pcb_Drc.check(true, false, true);
-      if (Array.isArray(verbose)) {
-        issues = verbose;
-        passed = verbose.length === 0;
-      } else if (typeof verbose === 'boolean') {
-        passed = verbose;
-      }
-    } catch {
-      try {
-        const quick = await api.pcb_Drc.check(true, false, false);
-        if (typeof quick === 'boolean') passed = quick;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  if (issues.length === 0 && api?.pcb_Drc?.runDrc) {
-    try {
-      const raw = await api.pcb_Drc.runDrc();
-      if (Array.isArray(raw)) {
-        issues = raw;
-        if (passed === undefined) passed = raw.length === 0;
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-
-  const normalized = issues.map((item: any, index: number) => {
-    const rule = String(item?.rule || item?.type || item?.name || '').trim();
-    const message = String(item?.message || item?.description || '').trim();
-    const refs = Array.isArray(item?.primitiveIds)
-      ? item.primitiveIds.map((id: any) => String(id || '')).filter(Boolean)
+  const leaves = (items: any[]): any[] => items.flatMap(item =>
+    Array.isArray(item?.list) && item.list.length ? leaves(item.list) : [item]);
+  const normalized = leaves(issues).map((item: any, index: number) => {
+    const rule = String(item?.rule || item?.errorType || item?.type || item?.name || '').trim();
+    const message = String(item?.message || item?.description || item?.explanation?.str || '').trim();
+    const ids = item?.primitiveIds ?? item?.objs;
+    const refs = Array.isArray(ids)
+      ? ids.map((id: any) => String(id || '')).filter(Boolean)
       : [];
     const text = `${rule} ${message}`.toLowerCase();
     let severity = 'unknown';
     if (/error|错误|违规/.test(text)) severity = 'error';
     else if (/warning|警告/.test(text)) severity = 'warning';
     else if (/info|提示/.test(text)) severity = 'info';
-    return { index: index + 1, severity, rule, message, primitiveIds: refs, raw: item };
+    return { index: index + 1, severity, rule, message, net: item?.net, primitiveIds: refs, raw: item };
   });
 
-  if (passed === undefined) passed = normalized.length === 0;
-
   return {
-    passed: Boolean(passed),
+    passed: normalized.length === 0,
+    documentUuid: doc.uuid,
     totalCount: normalized.length,
     summary: {
       errors: normalized.filter((i) => i.severity === 'error').length,
@@ -634,13 +603,13 @@ export async function getFeatureSupport(): Promise<any> {
     routingRules: {
       differentialPair: Boolean(api?.pcb_Drc?.createDifferentialPair),
       equalLengthGroup: Boolean(api?.pcb_Drc?.createEqualLengthNetGroup),
-      drcCheck: Boolean(api?.pcb_Drc?.check || api?.pcb_Drc?.runDrc),
+      drcCheck: Boolean(api?.pcb_Drc?.check),
     },
     schematic: {
       getBoardInfo: Boolean(api?.dmt_Board?.getCurrentBoardInfo),
       openDocument: Boolean(api?.dmt_EditorControl?.openDocument),
       getComponents: Boolean(api?.sch_PrimitiveComponent?.getAll),
-      getNetlist: Boolean(api?.sch_Netlist?.getNetlist),
+      getNetlist: Boolean(api?.sch_ManufactureData?.getNetlistFile),
       schDrc: Boolean(api?.sch_Drc?.check),
       createPcbComponent: Boolean(api?.pcb_PrimitiveComponent?.create),
     },
