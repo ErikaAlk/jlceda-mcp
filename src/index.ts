@@ -51,14 +51,18 @@ async function main() {
   bridge.start();
 
   const transport = new StdioServerTransport();
-  await server.connect(transport);
-
+  let stopping = false;
   const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     await bridge.close();
     process.exit(0);
   };
+  process.stdin.once('end', shutdown);
+  process.stdin.once('close', shutdown);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  await server.connect(transport);
 }
 
 main().catch((err) => {

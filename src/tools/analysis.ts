@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
+import { inventoryConfigured, lcscCode, readInventory, stockByCode } from '../inventory.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -60,6 +61,42 @@ const board = z.object({ tracks: z.array(z.object({
 })) });
 
 export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
+  if (inventoryConfigured()) server.tool('inventory_bom',
+    '按立创商城料号核对整板库存，合并同料号需求，排除不安装和不加入 BOM 的器件。无匹配记录时需要人工核对。',
+    { ...source, ...page, boards: z.number().int().positive().max(100000).default(1),
+      issuesOnly: z.boolean().default(false).describe('仅列出缺料或需要人工核对的物料') },
+    async args => {
+      const [{ parts, meta }, stock] = await Promise.all([readDesign(bridge, args.netlist), readInventory()]);
+      const lookup = stockByCode(stock);
+      const groups = new Map<string, { available: number; designators: string[] }>();
+      const unchecked: { designator: string; part: string; name: string; footprint: string }[] = [];
+      let excluded = 0;
+      for (const { designator, props: p } of parts) {
+        if ([p['Add into BOM'], p.Mounted].some(v => /^(no|false|0)$/i.test(v))) { excluded++; continue; }
+        const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
+        const available = lookup(p.Supplier, part);
+        if (available === undefined) {
+          unchecked.push({ designator, part, name: p['Manufacturer Part'] || p.DeviceName || p.Name,
+            footprint: p.FootprintName });
+          continue;
+        }
+        if (!groups.has(part)) groups.set(part, { available, designators: [] });
+        groups.get(part)!.designators.push(designator);
+      }
+      const checked = [...groups].map(([part, { available, designators }]) => {
+        const required = args.boards * designators.length;
+        return { part, designators, required, available, shortage: Math.max(0, required - available) };
+      }).sort((a, b) => b.shortage - a.shortage);
+      const rows = [
+        ...checked.filter(row => row.shortage > 0),
+        ...unchecked.map(({ designator, ...info }) => ({ ...info, designators: [designator],
+          required: args.boards, available: null, shortage: null })),
+        ...checked.filter(row => !args.issuesOnly && row.shortage === 0),
+      ];
+      return result(rows, args, { ...meta, boards: args.boards, excluded,
+        required: (parts.length - excluded) * args.boards, uncheckedQuantity: unchecked.length * args.boards,
+        confirmedShortage: checked.reduce((sum, row) => sum + row.shortage, 0) });
+    });
   server.tool('pcb_verify_nets', '从已打开的原理图页读取网表，切换到同板 PCB，按位号和引脚编号逐一核对网络。返回差异，结束后停在 PCB。', {
     ...page, documentUuid: z.string().min(1).describe('同一块板子的 PCB UUID'),
   }, args => bridge.withinSession(async () => {

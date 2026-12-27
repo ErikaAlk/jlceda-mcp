@@ -93,8 +93,7 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
     });
 
     const peers = new Set<Peer>();
-    /** 命令 id → 发起命令的 mcp 端。结果只回给发起者，不广播。 */
-    const pending = new Map<string, Peer>();
+    const pending = new Map<string, { origin: Peer; target: Peer }>();
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let settled = false;
 
@@ -222,15 +221,20 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
               });
               return;
             }
-            pending.set(msg.id, peer);
+            if (pending.has(msg.id)) {
+              send(peer, { v: PROTOCOL_VERSION, t: 'res', id: msg.id, ok: false, error: '命令 ID 正在使用' });
+              return;
+            }
+            pending.set(msg.id, { origin: peer, target: eda });
             send(eda, { v: PROTOCOL_VERSION, t: 'cmd', id: msg.id, action: msg.action, params: msg.params ?? {} });
             return;
           }
 
           case 'res': {
-            const origin = pending.get(msg.id);
+            const request = pending.get(msg.id);
+            if (request?.target !== peer) return;
             pending.delete(msg.id);
-            if (origin) send(origin, msg);
+            send(request.origin, msg);
             return;
           }
 
@@ -256,7 +260,8 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
         if (peer.role === 'eda') {
           log(`嘉立创EDA 扩展断开（${peer.info?.name ?? '?'}）`);
           // 这个 EDA 端上还没回结果的命令，立刻失败掉，别让 mcp 端干等到超时。
-          for (const [id, origin] of pending) {
+          for (const [id, { origin, target }] of pending) {
+            if (target !== peer) continue;
             send(origin, {
               v: PROTOCOL_VERSION,
               t: 'res',
@@ -268,7 +273,7 @@ export function startBroker(options: BrokerOptions): Promise<BrokerHandle> {
           }
           broadcastState();
         } else if (peer.role === 'mcp') {
-          for (const [id, origin] of pending) {
+          for (const [id, { origin }] of pending) {
             if (origin === peer) pending.delete(id);
           }
         }
