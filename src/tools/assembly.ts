@@ -5,6 +5,24 @@ import { checkedPcbCommand } from './pcb-target.js';
 
 const size = z.number().finite().positive();
 const allowance = z.number().finite().nonnegative();
+const range = (dimension: typeof size) => z.object({ min: dimension, max: dimension })
+  .refine(v => v.min <= v.max, '下限不得大于上限');
+const projection = z.object({
+  lead: range(size).describe('从安装侧板面到脚尖的有效长度范围，扣除垫高 (mm)'),
+  board: range(size).describe('成品板厚范围 (mm)'),
+  allowed: range(allowance).describe('按焊接工艺与背面净空确定的允许伸出范围 (mm)'),
+});
+
+function reviewProjection({ lead, board, allowed }: z.infer<typeof projection>) {
+  const minMm = lead.min - board.max;
+  const maxMm = lead.max - board.min;
+  const epsilon = 8 * Number.EPSILON * Math.max(lead.max, board.max);
+  const reasons = [];
+  if (minMm <= epsilon) reasons.push('最短引脚可能无法伸出板面');
+  else if (allowed.min - minMm > epsilon) reasons.push('焊脚伸出量可能不足');
+  if (maxMm - allowed.max > epsilon) reasons.push('焊脚可能超出背面允许空间');
+  return { minMm, maxMm, allowed, reasons };
+}
 const name = z.string().trim().min(1);
 const footprintBox = z.object({
   padNumber: name.describe('定位焊盘编号，以焊盘外框中心为原点'),
@@ -52,8 +70,10 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     holeReductionMm: allowance.describe('设计孔径到最小成品孔径的最大减小量，按板厂资料填写'),
     radialOffsetMm: allowance.describe('孔与引脚中心最大相对偏差，包含孔位和引脚位置公差'),
     minClearanceMm: allowance.describe('考虑偏差后要求的最小直径余量'),
+    projection: projection.optional().describe('核对本组引脚伸出量，按实际安装状态填写'),
   }, async args => {
     const { documentUuid, designator, padNumbers, pin, rowPitchMm } = args;
+    const leadProjection = args.projection && reviewProjection(args.projection);
     if (rowPitchMm && (!padNumbers || padNumbers.length < 2)) throw new Error('检查排距时需按物理顺序提供至少两个连续引脚');
     const reply = await checkedPcbCommand(bridge, 'get_pads_checked', { documentUuid, designator });
     const data = padsResult.parse(JSON.parse(reply.content[0].text));
@@ -81,6 +101,7 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
       const reasons = [];
       const pad = { primitiveId, padNumber, net };
       if (!hole) return { ...pad, reasons: ['无钻孔，请核对是否为贴片焊盘'] };
+      if (leadProjection) reasons.push(...leadProjection.reasons);
       if (!hole.metallization) reasons.push('非金属化孔，请核对用途和电气连接');
       if (hole.shape !== 'ROUND') return { ...pad, reasons: [...reasons, '槽孔需要按长轴、短轴和方向单独核对'] };
       const designHoleMm = hole.diameter * 0.0254;
@@ -99,10 +120,11 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
         rowOffsetMm, holeOffsetMm, requiredHoleMm: requiredHoleMm + extra };
     });
     const result = { projectUuid: data.projectUuid, documentUuid, designator, pinDiameterMm, requiredHoleMm,
-      rows, rowGeometry, reviewCount: rows.filter(r => r.reasons.length).length,
+      rows, rowGeometry, leadProjection, reviewCount: rows.filter(r => r.reasons.length).length,
       uncheckedPads: data.pads.filter(p => !selected.includes(p)).map(p => p.padNumber),
-      note: rowGeometry ? '单排居中估算，孔偏移按最不利方向计入。另查多排配合、板厚、伸出量和工具空间，需实物试装。'
-        : '仅检查圆孔截面。请另查整排孔距、板厚、焊脚伸出量和工具空间，并用实物试装。' };
+      note: (rowGeometry ? '单排居中估算，孔偏移按最不利方向计入。' : '另查整排孔距。') +
+        (leadProjection ? '伸出量按板厚和有效引脚长度的极限组合估算。' : '尚未检查板厚和焊脚伸出量。') +
+        '另查多排配合、焊点高度和工具空间，需实物试装。' };
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   });
 }
