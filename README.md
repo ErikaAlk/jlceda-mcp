@@ -114,7 +114,7 @@ jlc-bridge/build/jlc-bridge.eext
 
 选料时先调用 `inventory_search`，例如 `{"footprint":"0603","keyword":"10k","minQuantity":4}`。多个关键词需要同时匹配，按库存数量降序返回，可用 `offset` 和 `limit` 翻页。用返回的立创料号查询器件库，放置前核对参数、封装和引脚。
 
-`inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。相同名称仍需按实物核对尺寸、脚序和手焊空间。
+`inventory_search` 和 `inventory_devices` 的 `footprint` 精确匹配库存封装字段，统一全角半角、大小写和首尾空白。例如指定 `SOT-23` 会排除 `SOT-23-5` 和未填封装的批次。`inventory_devices` 只累计符合筛选条件的数量，同时检查同料号的全部在库批次。出现规格差异时在 `conflictingBatches` 列出明细。相同名称仍需按实物核对尺寸、脚序和手焊空间。
 
 `device_search` 默认根据立创商城料号合并各批次数量，按可用数量从多到少排列当前页。传入 `quantity` 指定需求量（默认 1），查看 `inventory.sufficient`。没有匹配记录或同料号在库批次规格冲突时 `inventory` 为 `null`，冲突原因见 `stockConflicts`。传入 `preferStock: false` 可跳过库存查询并保留器件库原始顺序。
 

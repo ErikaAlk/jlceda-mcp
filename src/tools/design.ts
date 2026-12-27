@@ -52,9 +52,9 @@ async function searchStock({ keyword, footprint, minQuantity, minVoltage, minPow
       .join(' ').normalize('NFKC').toLowerCase();
     return row.qty >= minQuantity && terms.every(term => text.includes(term));
   }).sort((a, b) => b.qty - a.qty);
-  if (!nominal) return matches;
+  if (!nominal) return { matches, items };
   if (!corePath) throw new Error('按标称值筛选需配置库存管家的 corePath');
-  return searchNominal(corePath, matches, nominal);
+  return { matches: await searchNominal(corePath, matches, nominal), items };
 }
 
 export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
@@ -62,7 +62,7 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     '只读查询库存管家。选料前先按型号、料号、参数、封装或别名检索，再用立创料号搜索器件库。空格分隔多个关键词。',
     { ...inventoryFilter.shape, limit: z.number().int().min(1).max(100).default(20), offset, expectedRevision },
     async ({ limit, offset, expectedRevision, ...filter }) => {
-      const matches = await searchStock(filter);
+      const { matches } = await searchStock(filter);
       const revision = inventoryRevision(['search', matches], expectedRevision, '库存搜索结果已变化，请从第一页重新查询');
       return { content: [{ type: 'text', text: JSON.stringify({
         revision, total: matches.length, items: matches.slice(offset, offset + limit),
@@ -75,22 +75,27 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
       limit: z.number().int().min(1).max(5).default(3), offset, libraryUuid: name.optional(), expectedRevision },
     async ({ offset, limit, libraryUuid, minQuantity, expectedRevision, ...filter }) => bridge.withinSession(async () => {
       if (!filter.keyword && !filter.nominal && !filter.footprint) throw new Error('请提供库存关键词、封装或标称值');
-      const matches = await searchStock({ ...filter, minQuantity: 1 });
+      const { matches, items } = await searchStock({ ...filter, minQuantity: 1 });
       const lookup = stockByCode(matches);
       const codes = [...new Set(matches.map(row => lcscCode(row.lcsc)).filter(Boolean))]
         .map(code => ({ code, available: lookup('LCSC', code)! }))
         .filter(row => row.available >= minQuantity).sort((a, b) => b.available - a.available);
-      const revision = inventoryRevision(['devices', libraryUuid, minQuantity, matches], expectedRevision,
+      const conflictsByCode = conflictingBatchesByCode(items);
+      const disputed = new Set(codes.filter(({ code }) => conflictsByCode.has(code)).map(({ code }) => code));
+      const disputedItems = items.filter(item => item.qty && disputed.has(lcscCode(item.lcsc)));
+      const revision = inventoryRevision(['devices', libraryUuid, minQuantity, matches, disputedItems], expectedRevision,
         '库存选型结果已变化，请从第一页重新查询');
       const rows = [];
       const conflictingBatches = [];
       for (const { code, available } of codes.slice(offset, offset + limit)) {
-        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
-        const { models, footprints, conflicts } = batchIdentity(batches);
-        if (conflicts.length) {
-          conflictingBatches.push({ code, conflicts, batches: batches.map(({ mpn, footprint, qty }) => ({ mpn, footprint, qty })) });
+        const conflicts = conflictsByCode.get(code);
+        if (conflicts) {
+          const batches = disputedItems.filter(item => lcscCode(item.lcsc) === code);
+          conflictingBatches.push({ code, conflicts, batches });
           continue;
         }
+        const batches = matches.filter(row => lcscCode(row.lcsc) === code);
+        const { models, footprints } = batchIdentity(batches);
         const found = await bridge.command('device_search', { keyword: code, libraryUuid, limit: 50, page: 1 });
         const entries = supplierFields.extend({ uuid: name, libraryUuid: name, name: z.string(),
           symbol: z.unknown(), footprint: z.unknown() }).array().parse(found);
