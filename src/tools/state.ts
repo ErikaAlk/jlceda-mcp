@@ -43,15 +43,13 @@ export function registerStateTools(server: any, bridge: BridgeLink) {
     'pcb_get_tracks',
     '查询走线段',
     {
-      net: z.string().optional().describe('网络名称（可选）'),
-      layer: z.number().optional().describe('层号（可选）'),
+      documentUuid,
+      net: z.string().trim().min(1).optional().describe('网络名称（可选）'),
+      layer: z.number().int().positive().optional().describe('层号（可选）'),
+      offset: z.number().int().safe().nonnegative().default(0).describe('筛选后跳过的走线数量'),
+      limit: z.number().int().min(1).max(10000).optional().describe('本页走线数量，省略时返回全部匹配项'),
     },
-    async ({ net, layer }: { net?: string; layer?: number }) => {
-      const params: Record<string, unknown> = {};
-      if (net !== undefined) params.net = net;
-      if (layer !== undefined) params.layer = layer;
-      return json(await bridge.command('get_tracks', params));
-    },
+    (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'get_tracks_checked', params),
   );
 
   server.tool(

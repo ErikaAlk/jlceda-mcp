@@ -340,12 +340,17 @@ export async function getPads(params?: {
   };
 }
 
-export async function getTracks(params: { net?: string; layer?: number }): Promise<any> {
+export async function getTracks(params: { net?: string; layer?: number; offset?: number; limit?: number }): Promise<any> {
   const api = edaApi();
   if (!api?.pcb_PrimitiveLine?.getAll) throw new Error('这版 嘉立创EDA 不支持走线查询');
 
   const rows: IPCB_PrimitiveLine[] = await api.pcb_PrimitiveLine.getAll(params?.net, params?.layer);
-  const tracks = rows.map(r => {
+  const offset = params?.offset ?? 0;
+  const limit = params?.limit ?? rows.length;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0) {
+    throw new Error('走线起始位置和数量需要非负整数');
+  }
+  const tracks = rows.slice(offset, offset + limit).map(r => {
     const primitiveId = r.getState_PrimitiveId();
     if (!primitiveId) throw new Error('走线缺少图元 ID');
     return {
@@ -354,7 +359,8 @@ export async function getTracks(params: { net?: string; layer?: number }): Promi
       endX: r.getState_EndX(), endY: r.getState_EndY(), width: r.getState_LineWidth(),
     };
   });
-  return { tracks, count: tracks.length };
+  return { tracks, count: tracks.length, matchedTracks: rows.length, offset,
+    nextOffset: offset + tracks.length < rows.length ? offset + tracks.length : null };
 }
 
 export async function getNetPrimitives(params: { net: string }): Promise<any> {
