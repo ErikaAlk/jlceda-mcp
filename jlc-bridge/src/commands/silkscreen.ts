@@ -133,7 +133,11 @@ async function buildSilkscreenItem(silk: SilkRow, selectedSet: Set<string>): Pro
   };
 }
 
-type Obstacle = { primitiveId: string; net: string; box: Box };
+type Obstacle = { primitiveId: string; net: string; box: Box; layer?: number };
+
+function padOnSide(pad: Obstacle, layer: number) {
+  return pad.layer === 1 ? layer === 3 : pad.layer === 2 ? layer === 4 : true;
+}
 
 async function toObstacle(kind: string, row: IPCB_PrimitivePad | IPCB_PrimitiveVia): Promise<Obstacle> {
   const primitiveId = row.getState_PrimitiveId();
@@ -148,7 +152,7 @@ async function collectAllObstacles(): Promise<{ pads: Obstacle[]; vias: Obstacle
   const padRows: IPCB_PrimitivePad[] = await api.pcb_PrimitivePad.getAll();
   const viaRows: IPCB_PrimitiveVia[] = await api.pcb_PrimitiveVia.getAll();
   const pads: Obstacle[] = [];
-  for (const row of padRows) pads.push(await toObstacle('焊盘', row));
+  for (const row of padRows) pads.push({ ...await toObstacle('焊盘', row), layer: row.getState_Layer() });
   const vias: Obstacle[] = [];
   for (const row of viaRows) vias.push(await toObstacle('过孔', row));
   return { pads, vias };
@@ -183,7 +187,7 @@ async function detectConflicts(silkscreens: any[]): Promise<{
       push(silkId, { type: 'out_of_board', targetId: 'BOARD', description: '丝印超出板框' });
     }
     for (const pad of pads) {
-      if (boxIntersects(silkBox, pad.box, 0.5)) {
+      if (padOnSide(pad, silk.layer) && boxIntersects(silkBox, pad.box, 0.5)) {
         push(silkId, {
           type: 'overlap_pad',
           targetId: pad.primitiveId,
@@ -210,7 +214,7 @@ async function detectConflicts(silkscreens: any[]): Promise<{
     for (let j = i + 1; j < silkscreens.length; j += 1) {
       const b = silkscreens[j];
       if (!b?.bbox || !b?.primitiveId) continue;
-      if (!boxIntersects(a.bbox, b.bbox, 0.5)) continue;
+      if (a.layer !== b.layer || !boxIntersects(a.bbox, b.bbox, 0.5)) continue;
       push(a.primitiveId, {
         type: 'overlap_silkscreen',
         targetId: b.primitiveId,
@@ -412,16 +416,17 @@ export async function autoSilkscreen(params?: {
   const boardBox = (await getBoardBoundingBox()) || undefined;
 
   const fixedBoxes = new Map<string, Box>();
+  const layers = new Map(items.map(item => [item.primitiveId, item.layer]));
   for (const item of items) {
     if (item?.primitiveId && item?.bbox) fixedBoxes.set(String(item.primitiveId), item.bbox as Box);
   }
 
   const score = (selfId: string, candidate: Box): number => {
     let total = 0;
-    for (const pad of pads) if (boxIntersects(candidate, pad.box, 0.5)) total += 20;
+    for (const pad of pads) if (padOnSide(pad, layers.get(selfId)) && boxIntersects(candidate, pad.box, 0.5)) total += 20;
     for (const via of vias) if (boxIntersects(candidate, via.box, 0.5)) total += 18;
     for (const [otherId, otherBox] of fixedBoxes.entries()) {
-      if (otherId === selfId) continue;
+      if (otherId === selfId || layers.get(otherId) !== layers.get(selfId)) continue;
       if (boxIntersects(candidate, otherBox, 0.5)) total += 12;
     }
     if (boardBox && !boxInside(candidate, boardBox, 0)) total += 50;
