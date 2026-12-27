@@ -59,7 +59,7 @@ export class BridgeLink {
     }
     const session = (await sessions()).find(item => item.sessionId === id && item.status === 'alive');
     if (selection !== this.selection) throw new Error('会话选择已被后续请求取代');
-    if (!session) throw new Error('指定的 EDA 会话尚未就绪或已关闭');
+    if (!session) throw new Error('指定的 EDA 会话尚未就绪或已关闭，请用 eda_sessions 查看当前窗口并重新选择');
     if (this.groups) throw new Error('连续操作尚未结束，无法切换会话');
     this.target = id;
     return session;
