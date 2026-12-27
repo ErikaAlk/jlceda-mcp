@@ -48,12 +48,17 @@ test('通过实际 MCP 创建外壳并核对几何、薄板和实体响应', {
     assert.equal(JSON.parse(readFileSync(join(r.directory,'result.json'))).model,model);
   }
   const snap = await call('mech_snap',{file,...material,supports:[fixed],hooks:[{region:end,direction:[0,1]}],
-    travelMm:.3,engagementMm:.2,allowanceMm:.25});
+    forces:[{region:end,newtons:[0,1,0]}],sweep:{...loaded.sweep,accelerationG:[0,5,0]},
+    travelMm:.3,engagementMm:.201,allowanceMm:.2});
   assert.ok(snap.pushPerHookN>0 && snap.peakStrainPct>0);
+  assert.ok(snap.staticTipMm>0 && snap.peakRelativeMm>0);
+  assert.ok(Math.abs(snap.remainingMm-(.001-snap.staticTipMm-snap.peakRelativeMm))<1e-9);
   assert.equal(snap.positiveMargin,false);
   const free = await call('mech_simulate',{file,...material,model:'plate'});
   assert.equal(free.frequenciesHz.length,8);
   assert.ok(free.frequenciesHz[0]>1);
   const invalid = await client.callTool({name:'mech_simulate',arguments:{...loaded,model:'plate',supports:[]}});
   assert.ok(invalid.isError);
+  const dense = await client.callTool({name:'mech_simulate',arguments:{...loaded,model:'solid',meshMm:.3}});
+  assert.ok(dense.isError && dense.content[0].text.includes('表面离散规模过大'));
 });

@@ -113,6 +113,12 @@ def mesh(p, kind):
     size = p['meshMm']
     dim = 3 if solid else 2
     require(obj.Volume() / (1 if solid else h) / size**dim < 60000, '网格过密，请增大 meshMm')
+    # 薄壁和细长件的体积不足以估计表面与边界的离散成本。
+    limit = 10000 if solid else 45000
+    edges = obj.Edges()
+    require(len(edges) <= limit and sum(e.Length() for e in edges)/size <= limit*3,
+            '边界离散规模过大，请增大 meshMm 或减少细小特征')
+    require(obj.Area()/size**2 <= limit*(1.5 if solid else 3), '表面离散规模过大，请增大 meshMm')
     gmsh.initialize()
     gmsh.option.setNumber('General.Terminal', 0)
     gmsh.model.occ.importShapes(p['file'])
@@ -134,10 +140,14 @@ def mesh(p, kind):
     gmsh.option.setNumber('Mesh.MeshSizeMax', size)
     gmsh.option.setNumber('Mesh.MeshSizeMin', size*.15)
     gmsh.option.setNumber('Mesh.MinimumCircleNodes', 12)
-    gmsh.model.mesh.generate(dim)
+    # 逐维检查，在生成面或体单元之前拒绝超限的低维网格。
+    for stage in range(1, dim+1):
+        gmsh.model.mesh.generate(stage)
+        require(len(gmsh.model.mesh.getNodes()[0]) <= (limit if solid else limit*4),
+                '边界或表面网格过密，请增大 meshMm')
     tags, coords, _ = gmsh.model.mesh.getNodes()
     indices, mapping = np.unique(gmsh.model.mesh.getElementsByType(4 if solid else 2, tag)[1], return_inverse=True)
-    require(0 < len(indices) <= (10000 if solid else 45000), '节点数量超出范围，请调整网格或简化模型细节')
+    require(0 < len(indices) <= limit, '节点数量超出范围，请增大 meshMm 或减少细小特征')
     points = coords.reshape(-1, 3)[np.argsort(tags)[np.searchsorted(np.sort(tags), indices)]]
     gmsh.finalize()
     cls = MeshTet if solid else MeshTri
