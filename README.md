@@ -28,6 +28,8 @@ npm run build:all
 
 绑定命令行会话后，焊盘、走线、丝印和手焊空间的只读查询在一次调用内完成，并在读取前后核对工程和 PCB。指定 `documentUuid` 可避免查到其他板子。
 
+`pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
+
 长参数会在启动命令前连同程序路径和转义字符检查长度。位号移动清单超过命令行限制时，减小 `maxMoves` 重新预览。完成一批后重新读取画布，再规划下一批。
 
 **扩展模式** 适用于 3.2.166 等使用 WebSocket 桥接的窗口。

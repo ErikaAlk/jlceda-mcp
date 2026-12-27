@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
+import { checkedPcbCommand } from './pcb-target.js';
 import { expectedRevision, inventoryConfigured, inventoryRevision, readStockSnapshot, stockByCode, type Stock } from '../inventory.js';
 import { lcscCode } from '../lcsc.js';
 import { checkStockCodes, planPicking, matchStock, type Demand } from '../stock-candidates.js';
@@ -57,7 +58,8 @@ export async function readDesign(bridge: BridgeLink, netlist?: string) {
 
 type Endpoint = { id: string; designator: string; pin: string; pinName: string; net: string };
 const size = z.number().finite();
-const board = z.object({ tracks: z.array(z.object({
+const board = z.object({ projectUuid: z.string().min(1), documentUuid: z.string().min(1),
+  nextOffset: z.null(), tracks: z.array(z.object({
   primitiveId: z.string(), net: z.string(), layer: size, width: size.nonnegative(),
   startX: size, startY: size, endX: size, endY: size,
 })) });
@@ -410,12 +412,14 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   });
 
   server.tool('pcb_route_stats', '按网络和层统计直线走线长度、线宽和段数，筛选小于指定线宽的线段。请先打开 PCB。', {
+    documentUuid: z.string().trim().min(1).optional().describe('指定目标 PCB，省略时使用当前 PCB'),
     ...page, nets: z.array(z.string().min(1)).min(1).optional(),
     layer: z.number().int().positive().optional(), unit: z.enum(['mil', 'mm']).default('mm'),
     minWidth: z.number().finite().positive().optional().describe('线宽门限，单位由 unit 指定'),
     detail: z.boolean().default(false).describe('逐段返回图元 ID 和坐标，设定门限时仅列出低于门限的线段'),
   }, async args => {
-    const { tracks } = board.parse(await bridge.command('get_tracks', {}));
+    const response = await checkedPcbCommand(bridge, 'get_tracks_checked', { documentUuid: args.documentUuid });
+    const { tracks, projectUuid, documentUuid } = board.parse(JSON.parse(response.content[0].text));
     const scale = args.unit === 'mm' ? 0.0254 : 1;
     const convert = (v: number) => Number((v * scale).toFixed(10));
     const groups = new Map<string, { net: string; layer: number; length: number;
@@ -449,7 +453,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     }
     const rows = [...groups.values()].sort((a, b) => b.length - a.length)
       .map(g => ({ ...g, length: convert(g.length), widths: [...g.widths].sort((a, b) => a - b) }));
-    const summary = { unit: args.unit, length: convert(length), segments, narrow,
+    const summary = { projectUuid, documentUuid, unit: args.unit, length: convert(length), segments, narrow,
       minWidth: args.minWidth, note: '只统计带网络名的直线，圆弧和过孔未计入长度。' };
     return args.detail ? result(details, args, summary) : result(rows, args, summary);
   });
