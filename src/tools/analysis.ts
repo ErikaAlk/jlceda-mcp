@@ -36,7 +36,7 @@ const document = z.object({
 });
 const order = new Intl.Collator('en', { numeric: true }).compare;
 
-async function readDesign(bridge: BridgeLink, netlist?: string) {
+export async function readDesign(bridge: BridgeLink, netlist?: string) {
   const live = netlist === undefined
     ? z.object({ netlist: z.string(), switchedToSchematic: z.boolean().optional() })
       .parse(await bridge.command('get_netlist', { type: 'JLCEDA', raw: true }))
@@ -60,6 +60,29 @@ const board = z.object({ tracks: z.array(z.object({
   primitiveId: z.string(), net: z.string(), layer: size, width: size.nonnegative(),
   startX: size, startY: size, endX: size, endY: size,
 })) });
+
+export function comparePins(parts: Awaited<ReturnType<typeof readDesign>>['parts'],
+  pads: {designator:string; padNumber:string; net:string}[]) {
+  type Pair = { designator: string; pin: string; schematic: string[]; pcb: string[] };
+  const index = new Map<string, Pair>();
+  function record(designator: string, pin: string, net: string, side: 'schematic' | 'pcb') {
+    const key = JSON.stringify([designator, pin]);
+    if (!index.has(key)) index.set(key, { designator, pin, schematic: [], pcb: [] });
+    index.get(key)![side].push(net);
+  }
+  let pins = 0;
+  for (const part of parts) for (const pin of part.pins) {
+    record(part.designator, pin.number, pin.net, 'schematic');
+    pins++;
+  }
+  if (!pins) throw new Error('网表缺少引脚');
+  for (const pad of pads) {
+    if (pad.designator && (pad.padNumber || pad.net)) record(pad.designator, pad.padNumber, pad.net, 'pcb');
+  }
+  const issues = [...index.values()].filter(row => !row.designator || !row.pin ||
+    row.schematic.length !== 1 || !row.pcb.length || row.pcb.some(n => n !== row.schematic[0]));
+  return {pins, issues};
+}
 
 export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
   if (inventoryConfigured()) server.tool('inventory_bom',
@@ -158,24 +181,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
     }).parse(await bridge.command('get_pads', { limit: Number.MAX_SAFE_INTEGER }));
     await verify(args.documentUuid);
     if (pads.length !== totalPads || !parts.length || !pads.length) throw new Error('缺少完整网表或焊盘');
-    type Pair = { designator: string; pin: string; schematic: string[]; pcb: string[] };
-    const index = new Map<string, Pair>();
-    function record(designator: string, pin: string, net: string, side: 'schematic' | 'pcb') {
-      const key = JSON.stringify([designator, pin]);
-      if (!index.has(key)) index.set(key, { designator, pin, schematic: [], pcb: [] });
-      index.get(key)![side].push(net);
-    }
-    let pins = 0;
-    for (const part of parts) for (const pin of part.pins) {
-      record(part.designator, pin.number, pin.net, 'schematic');
-      pins++;
-    }
-    if (!pins) throw new Error('网表缺少引脚');
-    for (const pad of pads) {
-      if (pad.designator && (pad.padNumber || pad.net)) record(pad.designator, pad.padNumber, pad.net, 'pcb');
-    }
-    const issues = [...index.values()].filter(row => !row.designator || !row.pin ||
-      row.schematic.length !== 1 || !row.pcb.length || row.pcb.some(n => n !== row.schematic[0]));
+    const { pins, issues } = comparePins(parts, pads);
     return result(issues, args, { projectUuid: start.projectUuid, documentUuid: args.documentUuid,
       pins, totalPads, verified: issues.length === 0 });
   }));

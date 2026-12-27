@@ -75,6 +75,8 @@ jlc-bridge/build/jlc-bridge.eext
 
 ### 从原理图到外壳
 
+按[电路设计与仿真流程](docs/circuit.md)安排器件选型、分区排线、测试点与复验。原理图完成时调用 `circuit_prepare` 和 `circuit_simulate`。PCB 完成后重新采集，用 `circuit_compare` 核对改动，加入实际走线电阻复算。安装项目依赖后即可离线运行 ngspice。
+
 1. 用 `design_context` 读取目标工程、板子和文档标识。在已有工程中用 `design_new_board` 新建原理图和 PCB。用 `pcb_open_document` 切换到所需的图页。写入前保存工程副本。
 2. 用 `device_search` 和 `device_get` 核对型号、封装与引脚，调用 `sch_place_device`、`sch_get_pins`、`sch_connect_pins` 放置与连接器件。用 `sch_get_wires` 定位导线，`sch_remove_primitive` 会删除整个导线组或器件。运行 `sch_run_drc`、`sch_review_nets`、`sch_trace_pin` 和 `sch_get_bom` 复核，再用 `design_save` 保存。
 3. 打开 PCB 后调用 `pcb_import_schematic`。默认由编辑器显示变更。4.1.140 传入 `apply` 会自动应用全部变更，清单中的位号、引脚和网络仅供写入后核对。检查新器件位置及原有走线、泪滴的网络。
@@ -122,6 +124,7 @@ jlc-bridge/build/jlc-bridge.eext
 | 丝印 | `pcb_move_silkscreen` `pcb_auto_silkscreen`（自动避让焊盘 / 过孔 / 其它丝印，元件位号也在内） |
 | 检查 | `pcb_run_drc` `sch_run_drc` |
 | [本机结构仿真](docs/mechanical.md) | `mech_status` `mech_inspect` `mech_clearance` `mech_simulate` `mech_snap` |
+| [电路仿真与网表比较](docs/circuit.md) | `circuit_prepare` `circuit_compare` `circuit_simulate` |
 | 原理图 | `sch_get_state`（元件+网络，可按位号过滤）`sch_get_netlist`（连接关系，可按网络/位号点查）`pcb_open_document` |
 | 计算 | `calc_impedance`（含反算线宽）`calc_trace_width`（IPC-2221） |
 | 诊断 | `pcb_ping` `pcb_get_feature_support` `bridge_status` |
@@ -193,6 +196,8 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+新增原理图和 PCB 快照、引脚差异、同层走线电阻、工作点、直流扫描、交流扫频、瞬态分析与上升时间检查。
 
 整板核对可按库位列出原料号取料清单，并调用本地库存管家的规格匹配模块查询替代候选。多个位号需要同一批库存时，会在符合条件的批次间重新分配，尽量满足更多需求。
 
