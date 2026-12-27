@@ -173,7 +173,7 @@ function buildToolRegistry(bridge: Pick<BridgeLink,'command'>): AgentTool[] {
           diameter: { type: 'number', description: '过孔外径 (mil)' },
         }, required: ['net', 'x', 'y', 'drill', 'diameter'],
       },
-      execute: async (p) => bridge.command('create_via', p),
+      execute: async (p) => bridge.command('create_via_verified', p),
     },
     {
       name: 'delete_tracks', description: '删除走线',

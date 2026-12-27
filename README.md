@@ -138,6 +138,10 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+### 创建过孔
+
+`pcb_create_via` 可传入 `documentUuid` 指定目标 PCB，省略时使用当前 PCB。创建和读回前都会检查工程及文档。扩展模式需更新扩展包。
+
 创建过孔时，`drill` 和 `diameter` 均使用 mil。钻孔直径必须大于零，外径必须大于钻孔直径。尺寸不符时会在写入前拒绝请求。
 
 创建后会按过孔 ID 读回画布，核对网络、位置、钻孔直径、外径、类型和锁定状态。读回失败时请检查画布，避免重复创建。

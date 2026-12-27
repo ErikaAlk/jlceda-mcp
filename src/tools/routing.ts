@@ -12,23 +12,13 @@ export function registerRoutingTools(server: any, bridge: BridgeLink) {
   }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'route_track_verified', params));
 
   server.tool('pcb_create_via', '创建过孔', {
-    net: z.string().describe('网络名称'),
-    x: z.number().describe('X 坐标 (mil)'),
-    y: z.number().describe('Y 坐标 (mil)'),
-    drill: z.number().describe('钻孔直径 (mil)'),
-    diameter: z.number().describe('过孔外径 (mil)'),
-  }, async ({ net, x, y, drill, diameter }: { net: string; x: number; y: number; drill: number; diameter: number }) => {
-    // 扩展侧叫 holeDiameter。旧版发的是 drill，被静默忽略，
-    // 所有过孔都按默认 10mil 钻孔建出来 —— 是那种不报错但结果是错的 bug。
-    const data = await bridge.command('create_via', {
-      net,
-      x,
-      y,
-      holeDiameter: drill,
-      diameter,
-    });
-    return { content: [{ type: 'text' as const, text: JSON.stringify(data ?? { success: true }, null, 2) }] };
-  });
+    documentUuid: z.string().trim().min(1).optional().describe('目标 PCB 文档，省略时使用当前 PCB'),
+    net: z.string().trim().min(1).describe('网络名称'),
+    x: z.number().finite().describe('X 坐标 (mil)'),
+    y: z.number().finite().describe('Y 坐标 (mil)'),
+    drill: z.number().finite().positive().describe('钻孔直径 (mil)'),
+    diameter: z.number().finite().positive().describe('过孔外径 (mil)，必须大于钻孔直径'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'create_via_verified', params));
 
   server.tool('pcb_delete_tracks', '删除走线', {
     primitiveIds: z.array(z.string()).describe('走线图元 ID 列表'),
