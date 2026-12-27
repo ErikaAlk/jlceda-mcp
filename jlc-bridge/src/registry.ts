@@ -93,7 +93,7 @@ const HANDLERS: Record<string, Handler> = {
   // PCB 写
   move_component: (p) => moveComponent(p as any),
   relocate_component: (p) => relocateComponent(p as any),
-  relocate_component_checked: (p) => {
+  relocate_component_verified: (p) => {
     if (typeof p.guard !== 'function') throw new Error('请先指定搬迁目标 PCB');
     return relocateComponent(p as any);
   },
