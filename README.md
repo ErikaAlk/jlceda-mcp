@@ -32,6 +32,8 @@ npm run build:all
 
 **扩展模式** 适用于 3.2.166 等使用 WebSocket 桥接的窗口。
 
+专业版 4.1.140 需要安装本地扩展时，可把 `.eext` 放到 EDA 配置的工程目录，使用 `lceda-pro extension install --session <会话ID> --path <安装包绝对路径>`。安装后用 `lceda-pro functions --session <会话ID>` 核对该窗口的安装时间、文件大小和启用状态。安装状态与 WebSocket 连通性需要分别核实。命令行窗口直接通过 `eda_select_session` 绑定工程。
+
 嘉立创EDA → 顶部菜单 **高级 → 扩展管理器 → 导入**，选：
 
 ```
@@ -440,6 +442,8 @@ npm run broker        # 单独跑一个常驻 broker（平时不需要，排障�
 ## 更新记录
 
 ### 未发布
+
+扩展构建 `0.2.0+957dcb486c14` 支持手焊、接线及丝印检查。服务端会核对返回的检查范围，缺失接触长度、遮挡信息或焊盘对应关系时提示更新扩展。
 
 `inventory_bom` 支持单独核对线束、配件及手焊备件。板上用料优先，剩余库存按清单顺序分配。
 
