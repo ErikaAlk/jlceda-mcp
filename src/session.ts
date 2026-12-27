@@ -6,10 +6,13 @@ const cli = process.env.JLC_EDA_CLI ?? (process.platform === 'win32'
   ? 'C:/Program Files/lceda-pro/lceda-pro.exe' : 'lceda-pro');
 const entry = fileURLToPath(new URL('../jlc-bridge/dist/session.js', import.meta.url));
 
-async function execute(args: string[]) {
+async function execute(args: string[], timeout = 65000) {
   const stdout = await new Promise<string>((resolve, reject) => {
-    execFile(cli, args, { windowsHide: true, timeout: 65000, maxBuffer: 32 * 1024 * 1024 },
+    execFile(cli, args, { windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
       (error, data, stderr) => {
+        if (error && (error.killed || stderr.trimStart().startsWith('REQUEST_TIMEOUT:'))) {
+          return reject(new Error('等待 EDA 响应超时，操作可能仍在执行。请先核对画布和任务状态，避免重复写入。'));
+        }
         if (error) reject(new Error(stderr.trim() || `EDA 命令执行失败，错误码 ${error.code}`));
         else resolve(data);
       });
@@ -26,8 +29,9 @@ export function sessions() {
   })).parse(value));
 }
 
-export async function invoke(id: string, action: string, params: Record<string, unknown>) {
+export async function invoke(id: string, action: string, params: Record<string, unknown>, timeoutMs = 60000) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 86400000) throw new Error('EDA 超时时间应为 1 至 86400000 毫秒的整数');
   const data = JSON.stringify({ action, params });
   if (data.length > 15000) throw new Error('命令参数过长，请分批提交');
-  return execute(['invoke', '--session', id, '--code-file', entry, '--args', data]);
+  return execute(['invoke', '--session', id, '--code-file', entry, '--timeout', String(timeoutMs), '--args', data], timeoutMs + 5000);
 }
