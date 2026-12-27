@@ -97,7 +97,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
       if (args.view === 'picking' && args.issuesOnly) throw new Error('按库位备料时请关闭 issuesOnly');
       const [{ parts, meta }, { items: stock, corePath }] = await Promise.all([readDesign(bridge, args.netlist), readStockSnapshot()]);
       const lookup = stockByCode(stock);
-      const groups = new Map<string, { available: number; specs: Demand[]; missing: number[] }>();
+      type Spec = Demand & { footprintUuid: string; manufacturer: string; deviceName: string };
+      const groups = new Map<string, { available: number; specs: Spec[]; missing: number[] }>();
       const demands: Demand[] = [];
       const unchecked = [];
       let excluded = 0;
@@ -110,10 +111,11 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         seen.add(key);
         const part = lcscCode(p['Supplier Part']) || p['Supplier Part'];
         const available = lookup(p.Supplier, part);
-        const spec = { designator, footprint: p.FootprintName, value: p.Value,
+        const spec = { designator, footprint: p.FootprintName, footprintUuid: p.Footprint,
+          manufacturer: p.Manufacturer, deviceName: p.DeviceName, value: p.Value,
           comment: p.Name, mpn: p['Manufacturer Part'] };
         if (available === undefined) {
-          unchecked.push({ ...spec, part, supplier: p.Supplier, manufacturer: p.Manufacturer,
+          unchecked.push({ ...spec, part, supplier: p.Supplier,
             name: p['Manufacturer Part'] || p.DeviceName || p.Name, index: demands.length });
           demands.push({ ...spec, required: args.boards });
           continue;
@@ -255,8 +257,8 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           }
         }
         const byDesignator = [...groups].flatMap(([part, group]) => group.specs.map(spec => ({ part, ...spec })));
-        for (const { index, part } of unchecked) byDesignator.push({ part, ...demands[index] });
-        const placements = byDesignator.map(({ designator, part, mpn, footprint, value, comment, required }) => {
+        for (const { part, index, name, supplier, ...spec } of unchecked) byDesignator.push({ part, ...spec, required: args.boards });
+        const placements = byDesignator.map(({ designator, required, ...spec }) => {
           const batches = allocations.get(designator) ?? [];
           let confirmed = 0, pending = 0;
           for (const batch of batches) {
@@ -265,7 +267,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           }
           const uncovered = required - confirmed - pending;
           if (uncovered < 0) throw new Error(`位号 ${designator} 取料数量超过需求`);
-          return { designator, part, mpn, footprint, value, comment, required, confirmed, pending, uncovered, batches };
+          return { designator, ...spec, required, confirmed, pending, uncovered, batches };
         }).sort((a, b) => order(a.designator, b.designator));
         return result(args.issuesOnly ? placements.filter(row => row.confirmed < row.required) : placements,
           args, { ...summary, view: args.view });
