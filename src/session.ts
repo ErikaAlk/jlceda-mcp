@@ -13,6 +13,9 @@ async function execute(args: string[], timeout = 65000) {
         if (error && (error.killed || stderr.trimStart().startsWith('REQUEST_TIMEOUT:'))) {
           return reject(new Error('等待 EDA 响应超时，操作可能仍在执行。请先核对画布和任务状态，避免重复写入。'));
         }
+        if (error && stderr.trimStart().startsWith('SESSION_CLOSED:')) {
+          return reject(new Error('目标 EDA 会话已关闭，请用 eda_sessions 查看当前窗口，再用 eda_select_session 选择目标工程。'));
+        }
         if (error) reject(new Error(stderr.trim() || `EDA 命令执行失败，错误码 ${error.code}`));
         else resolve(data);
       });
