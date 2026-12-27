@@ -108,7 +108,20 @@ export function matchStock(...args: Parameters<typeof suggestStock>) {
       resolve(result);
       void worker.terminate();
     });
-    worker.once('error', () => reject(new Error('库存规格匹配失败，请检查本地匹配模块及其依赖')));
+    worker.once('error', (error: NodeJS.ErrnoException) => {
+      const reason = new Map([
+        ['ERR_WORKER_OUT_OF_MEMORY', '工作线程内存不足'],
+        ['MODULE_NOT_FOUND', '找不到本地匹配模块或其依赖'],
+        ['ERR_MODULE_NOT_FOUND', '找不到本地匹配模块或其依赖'],
+        ['ENOENT', '找不到本地匹配模块文件'],
+        ['EACCES', '没有权限读取本地匹配模块'],
+        ['EPERM', '没有权限读取本地匹配模块'],
+        ['SyntaxError', '本地匹配模块语法错误'],
+        ['TypeError', '本地匹配模块接口或数据类型不符'],
+        ['RangeError', '本地匹配模块处理的数据超出范围'],
+      ]).get(error.code ?? error.name);
+      reject(new Error(`库存规格匹配失败，${reason ?? '请检查本地匹配模块及其依赖'}`));
+    });
     worker.once('exit', () => {
       clearTimeout(timer);
       reject(new Error('库存规格匹配进程已退出，未返回结果'));
