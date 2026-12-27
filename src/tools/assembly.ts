@@ -59,7 +59,15 @@ export function registerAssemblyTools(server: McpServer, bridge: BridgeLink) {
     zones: z.array(footprintBox.extend({
       purpose: name.describe('操作用途，例如进线、螺丝刀、按压解锁'),
     })).min(1).max(100),
-  }, params => checkedPcbCommand(bridge, 'connector_access', params));
+  }, params => checkedPcbCommand(bridge, 'connector_access', params, data => {
+    const row = z.object({ purpose: name, padNumber: name, blockedBy: z.array(z.unknown()) });
+    const report = z.object({ rows: row.array().length(params.zones.length),
+      occupied: z.array(z.unknown()).length(params.occupiedZones?.length ?? 0) }).safeParse(data);
+    if (!report.success || report.data.rows.some((zone, i) =>
+      zone.purpose !== params.zones[i].purpose || zone.padNumber !== params.zones[i].padNumber)) {
+      throw new Error('接线检查结果未完整对应操作区域和占用区域，请更新 JLC MCP 扩展后重新检查');
+    }
+  }));
   server.tool('pcb_review_solder_access', '只读筛查手焊和返修的烙铁接近方向，按焊盘列出邻件与其他焊盘的遮挡', {
     documentUuid: name, designator: name,
     side: z.union([z.literal(1), z.literal(2)]).describe('烙铁所在面，1 顶面，2 底面'),
