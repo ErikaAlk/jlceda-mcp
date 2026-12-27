@@ -176,7 +176,10 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
           uncovered -= quantity;
           if (!uncovered) break;
         }
-        return { ...request, part, fixed, quantity: required, picks, uncovered, conflicts, needsReview: !part || !!conflicts.length };
+        const review = [...conflicts];
+        if (!part) review.push('仅按型号匹配，请核对实物、线序和配合关系');
+        if (picks.some(pick => !pick.footprint.trim())) review.push('库存未填写封装，请核对实物和安装尺寸');
+        return { ...request, part, fixed, quantity: required, picks, uncovered, conflicts, review, needsReview: !!review.length };
       });
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, specs, missing }]) => {
