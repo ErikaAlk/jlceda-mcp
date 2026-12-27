@@ -24,6 +24,7 @@ function deviceCode(row: z.infer<typeof supplierFields>) {
 }
 
 const inventoryFilter = z.object({
+  footprint: name.optional().describe('精确匹配库存封装字段，例如 SOT-23，不含 SOT-23-5'),
   nominal: z.object({ cls: z.enum(['R', 'C', 'L', 'XTAL']), value: number.nonnegative() })
     .optional().describe('精确标称值，电阻用 Ω、电容用 F、电感用 H、晶振用 Hz。例如 100nF 填 {"cls":"C","value":1e-7}，需配置 corePath'),
   keyword: name.optional(), minQuantity: z.number().int().safe().nonnegative().default(1),
@@ -35,10 +36,14 @@ const inventoryFilter = z.object({
 const offset = z.number().int().safe().nonnegative().default(0);
 const spec = (value: number | null, unit: string) => value === null ? '' : value + unit;
 
-async function searchStock({ keyword, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
+const packageKey = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+
+async function searchStock({ keyword, footprint, minQuantity, minVoltage, minPower, minCurrent, maxTolerance, nominal }: z.infer<typeof inventoryFilter>) {
+  const requestedPackage = footprint && packageKey(footprint);
   const terms = keyword?.normalize('NFKC').toLowerCase().split(/\s+/) ?? [];
   const { items, corePath } = await readStockSnapshot();
   const matches = items.filter(row => {
+    if (requestedPackage && packageKey(row.footprint) !== requestedPackage) return false;
     if (minVoltage !== undefined && (row.voltage === null || row.voltage < minVoltage)) return false;
     if (minPower !== undefined && (row.power === null || row.power < minPower)) return false;
     if (minCurrent !== undefined && (row.current === null || row.current < minCurrent)) return false;
@@ -71,7 +76,7 @@ export function registerDesignTools(server: McpServer, bridge: BridgeLink) {
     { ...inventoryFilter.shape, minQuantity: z.number().int().positive().safe().default(1),
       limit: z.number().int().min(1).max(5).default(3), offset, libraryUuid: name.optional(), expectedRevision },
     async ({ offset, limit, libraryUuid, minQuantity, expectedRevision, ...filter }) => bridge.withinSession(async () => {
-      if (!filter.keyword && !filter.nominal) throw new Error('请提供库存关键词或标称值');
+      if (!filter.keyword && !filter.nominal && !filter.footprint) throw new Error('请提供库存关键词、封装或标称值');
       const matches = await searchStock({ ...filter, minQuantity: 1 });
       const lookup = stockByCode(matches);
       const codes = [...new Set(matches.map(row => lcscCode(row.lcsc)).filter(Boolean))]
