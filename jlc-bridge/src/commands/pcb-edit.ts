@@ -23,13 +23,15 @@ type ComponentMove = { x: number; y: number; rotation?: number };
 async function findComponentRow(
   designator: string,
 ): Promise<{ id: string; row: IPCB_PrimitiveComponent }> {
+  if (!designator?.trim()) throw new Error('元件位号不能为空');
   const api = edaApi();
   if (!api?.pcb_PrimitiveComponent?.getAll) throw new Error('这版 嘉立创EDA 不支持查询元件');
   const rows: IPCB_PrimitiveComponent[] = await api.pcb_PrimitiveComponent.getAll();
-  for (const row of rows) {
-    if (row.getState_Designator() === designator) return { id: row.getState_PrimitiveId(), row };
-  }
-  throw new Error(`找不到元件：${designator}`);
+  const matches = rows.filter(row => row.getState_Designator() === designator);
+  if (!matches.length) throw new Error(`找不到元件：${designator}`);
+  if (matches.length > 1) throw new Error(`位号 ${designator} 对应 ${matches.length} 个元件，请先修正重复位号`);
+  const [row] = matches;
+  return { id: row.getState_PrimitiveId(), row };
 }
 
 /** setState_* 不检查参数：缺 x 时 EDA 只是不改 x，照样回成功；角度不是数时元件的角度会被写成 NaN */
