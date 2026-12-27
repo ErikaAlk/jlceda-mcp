@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { Worker } from 'node:worker_threads';
 import { lcscCode, type Stock } from './inventory.js';
 
 interface Part {
@@ -88,6 +89,30 @@ export function planPicking(inventory: Stock[], reserved: Map<string, number>) {
     if (item.qty > quantity) surplus.push({ item, free: item.qty - quantity });
   }
   return { picks, surplus };
+}
+
+// 规格分配不阻塞桥接心跳，模块的日志和错误路径也不进入 MCP 通道。
+export function matchStock(...args: Parameters<typeof suggestStock>) {
+  return new Promise<ReturnType<typeof suggestStock>>((resolve, reject) => {
+    const worker = new Worker(new URL('./stock-worker.js', import.meta.url), {
+      workerData: args, stdout: true, stderr: true,
+    });
+    worker.stdout.resume();
+    worker.stderr.resume();
+    const timer = setTimeout(() => {
+      reject(new Error('库存规格匹配超时'));
+      void worker.terminate();
+    }, 30000);
+    worker.once('message', result => {
+      resolve(result);
+      void worker.terminate();
+    });
+    worker.once('error', () => reject(new Error('库存规格匹配失败，请检查本地匹配模块及其依赖')));
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('库存规格匹配进程已退出，未返回结果'));
+    });
+  });
 }
 
 export function suggestStock(corePath: string, surplus: ReturnType<typeof planPicking>['surplus'],

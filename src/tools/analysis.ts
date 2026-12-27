@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { BridgeLink } from '../link.js';
 import { inventoryConfigured, lcscCode, readStockSnapshot, stockByCode } from '../inventory.js';
-import { planPicking, suggestStock, type Demand } from '../stock-candidates.js';
+import { planPicking, matchStock, type Demand } from '../stock-candidates.js';
 
 const page = {
   offset: z.number().int().nonnegative().default(0),
@@ -99,7 +99,7 @@ export function registerAnalysisTools(server: McpServer, bridge: BridgeLink) {
         }
       }
       const { picks, surplus } = planPicking(stock, reservations);
-      const suggestions = corePath ? suggestStock(corePath, surplus, demands) : undefined;
+      const suggestions = corePath ? await matchStock(corePath, surplus, demands) : undefined;
       let shortageCandidateQuantity = 0;
       const checked = [...groups].map(([part, { available, specs, missing }]) => {
         const designators = specs.map(spec => spec.designator);
