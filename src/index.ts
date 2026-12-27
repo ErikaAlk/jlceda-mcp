@@ -17,6 +17,7 @@ import { registerSchematicTools } from './tools/schematic.js';
 import { registerAgentTools } from './tools/agent.js';
 import { registerCalculatorTools } from './tools/calculators.js';
 import { registerAnalysisTools } from './tools/analysis.js';
+import { registerAssemblyTools } from './tools/assembly.js';
 import { registerDesignTools } from './tools/design.js';
 import { registerEnclosureTools } from './tools/enclosure.js';
 import { registerMechanicalTools } from './tools/mechanical.js';
@@ -43,6 +44,7 @@ async function main() {
   registerAgentTools(server, bridge);
   registerCalculatorTools(server);
   registerAnalysisTools(server, bridge);
+  registerAssemblyTools(server, bridge);
   registerDesignTools(server, bridge);
   registerEnclosureTools(server, bridge);
   registerMechanicalTools(server);

@@ -258,6 +258,7 @@ function padHole(primitiveId: string, hole: any[] | null): Record<string, unknow
 function readPad(row: IPCB_PrimitivePad, owners: Map<string, PadOwner>): any {
   const primitiveId = row.getState_PrimitiveId();
   const owner = owners.get(primitiveId);
+  const hole = padHole(primitiveId, row.getState_Hole());
   return {
     primitiveId,
     padNumber: row.getState_PadNumber(),
@@ -270,7 +271,9 @@ function readPad(row: IPCB_PrimitivePad, owners: Map<string, PadOwner>): any {
     layer: row.getState_Layer(),
     locked: row.getState_PrimitiveLock(),
     ...padShapeFields(primitiveId, row.getState_Pad()),
-    hole: padHole(primitiveId, row.getState_Hole()),
+    hole: hole && { ...hole, metallization: row.getState_Metallization(),
+      offsetX: row.getState_HoleOffsetX(), offsetY: row.getState_HoleOffsetY(),
+      rotation: row.getState_HoleRotation() },
   };
 }
 

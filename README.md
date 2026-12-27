@@ -159,6 +159,29 @@ jlc-bridge/build/jlc-bridge.eext
 
 翻阅 `inventory_search` 或 `inventory_devices` 的结果时，把 `nextOffset` 填入下一次请求的 `offset`，并把同一工具的 `revision` 填入 `expectedRevision`。当 `nextOffset` 为 `null` 时已读完。选型版本检查覆盖匹配的库存、数量门槛和指定库，EDA 器件绑定仍按当前页实时查询。
 
+### 手焊插装检查
+
+调用 `pcb_review_insertion` 时指定 `documentUuid` 和 `designator`。同一元件中截面不同的引脚分组传入 `padNumbers`。圆针使用 `{"shape":"round","maxDiameterMm":0.6}`，方针使用 `{"shape":"rect","maxWidthMm":0.6,"maxThicknessMm":0.6}`。示例仅演示输入，实际尺寸取自器件图纸。
+
+全部尺寸按毫米输入。根据加工资料填写设计孔径与最小成品孔径之差 `holeReductionMm`。按孔位和引脚公差填写最大相对偏心 `radialOffsetMm`，另给出最小直径余量 `minClearanceMm`。工具用最小成品孔径减去圆针最大直径或矩形针最大对角线，再减去两倍偏心，得到 `clearanceMm`。检查 `reasons` 和 `uncheckedPads`，槽孔、贴片和非金属化孔均需另行核对。
+
+单排端子或排针可按物理顺序传入连续的 `padNumbers`，并填写针距 `rowPitchMm`。查看 `rowGeometry` 中的相邻焊盘中心距、首尾跨度与引脚跨度。计算时使整排首尾连线的中点重合，逐脚扣除偏离理想位置和孔中心偏移所需的余量。按每行的 `requiredHoleMm` 复核。多排结构、定位柱与安装公差需要结合实物另验。
+
+### 手焊工具空间
+
+`pcb_review_solder_access` 指定 `documentUuid`、元件位号 `designator` 和焊接面 `side`（1 顶面，2 底面）。根据实际烙铁头或吸锡带填写操作宽度 `widthMm` 和从焊盘边缘向外的检查长度 `reachMm`。各方向按 PCB 坐标表示，翻板后注意观察方向。
+
+同面焊接时按实物提供 `body`，用 `padNumber` 定位焊盘外框中心，`dxMm`、`dyMm` 表示本体中心偏移，`widthMm`、`heightMm` 表示沿 PCB 两轴的占用尺寸。`directions` 列出各方向的同面邻件、焊盘、贯穿孔及本体遮挡。`bodyOverlap` 为 null 时本体尚未检查。背面焊接通孔件时，安装面的本体不参与检查。
+
+`candidates` 列出二维检查中未发现遮挡的方向。结合装配顺序及实物复核焊盘露出面积、工具倾角、器件高度和夹具。
+
+### 接线与插拔空间
+
+用 `pcb_review_connector_access` 指定 `documentUuid`、接口位号 `designator`、操作面 `side`（1 顶面，2 底面）。按实际配合图和工具尺寸在 `zones` 中分别列出进线、插拔、紧固和解锁所需的矩形。
+
+每个区域填写用途 `purpose` 和定位焊盘 `padNumber`。从焊盘外框中心沿 PCB 坐标轴偏移 `dxMm`、`dyMm` 得到区域中心，`widthMm`、`heightMm` 分别为沿 X、Y 的尺寸。所有输入均为毫米，底面也沿用 PCB 坐标。返回的 `boundsMil` 可直接与画布坐标比较。邻件和其他焊盘的外框只作二维筛查，另核实插头、外壳和工具的完整运动。
+当操作面与安装面不同时，`reasons` 会提示核实实际插接方向，所有区域仍按指定面检查并列入复核数量。
+
 ### 走线查询
 
 `pcb_get_tracks` 可指定目标 `documentUuid`，传入 `net` 和 `layer` 筛选走线。使用 `offset`、`limit` 分页时，`matchedTracks` 为筛选总数，`count` 是本页条数。按 `nextOffset` 继续查询，直到返回 `null`。
@@ -168,6 +191,8 @@ jlc-bridge/build/jlc-bridge.eext
 `pcb_run_drc`、`pcb_get_silkscreens` 和 `pcb_get_pads` 支持指定 `documentUuid`，检查前后核对目标工程和 PCB。验收时确认返回的 `projectUuid` 和 `documentUuid` 与设计目标一致。
 
 `pcb_get_pads` 先按位号和网络筛选，再用 `offset`、`limit` 分页。全板数量为 `totalPads`，匹配数量为 `matchedPads`，本页数量为 `returnedPads`。将 `nextOffset` 传给下一页的 `offset`，直到它为 `null`。网络统计和可选外框仅覆盖当前页。翻页期间若修改画布，请重新查询。
+
+带孔焊盘的 `hole` 包含孔壁金属化设置 `metallization`、孔偏移 `offsetX` 和 `offsetY`（mil），以及相对焊盘的旋转角 `rotation`（度）。无孔时 `hole` 为 `null`。成品孔尺寸需结合加工公差核对。
 
 `pcb_review_silkscreen` 只读检查整板文字。用 `missing` 查找缺少可见位号的元件，`duplicate` 查找重复显示的位号，`detached` 查找有同名文字但缺少关联位号的元件。正反两面重复标记可能有装配用途，需逐项判断。`parameters` 列出可考虑移到装配图或 BOM 的参数，`conflicts` 列出有几何冲突的文字。封装图形、极性和阻焊开窗另按[制造层检查流程](docs/circuit.md#丝印排版与验收)核对。
 
