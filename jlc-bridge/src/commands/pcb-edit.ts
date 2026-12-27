@@ -105,6 +105,12 @@ export async function moveComponent(params: {
 }): Promise<any> {
   const move = readComponentMove(params);
   const { row } = await findComponentRow(params.designator);
+  return moveKnown(row, params, move);
+}
+
+async function moveKnown(row: IPCB_PrimitiveComponent, params: {
+  designator: string; guard?: () => Promise<unknown>;
+}, move: ComponentMove) {
   const primitiveId = row.getState_PrimitiveId();
   const before = placement(row);
   const layer = row.getState_Layer();
@@ -117,6 +123,40 @@ export async function moveComponent(params: {
     throw new Error(`无法确认 ${params.designator} 的移动结果，请核对画布`);
   }
   return { moved: params.designator, primitiveId, layer, ...placement(read) };
+}
+
+export async function batchMove(params: {
+  moves: (ComponentMove & { designator: string })[];
+  guard: () => Promise<unknown>;
+}) {
+  if (typeof params.guard !== 'function' || !params.moves?.length) throw new Error('请指定目标 PCB 和移动清单');
+  const components: IPCB_PrimitiveComponent[] = await edaApi().pcb_PrimitiveComponent.getAll();
+  const index = new Map<string, IPCB_PrimitiveComponent[]>();
+  for (const row of components) {
+    const key = row.getState_Designator();
+    if (!key) continue;
+    const group = index.get(key) ?? [];
+    group.push(row);
+    index.set(key, group);
+  }
+  const seen = new Set<string>();
+  const plan = params.moves.map(item => {
+    const { designator } = item;
+    if (!designator?.trim() || seen.has(designator)) throw new Error(`位号为空或重复：${designator}`);
+    seen.add(designator);
+    const rows = index.get(designator);
+    if (rows?.length !== 1) throw new Error(`元件 ${designator} 不存在或位号不唯一`);
+    const [row] = rows;
+    if (row.getState_PrimitiveLock()) throw new Error(`元件被锁定：${designator}`);
+    placement(row);
+    return { row, designator, move: readComponentMove(item) };
+  });
+  const placements = [];
+  for (const { row, designator, move } of plan) {
+    await params.guard();
+    placements.push(await moveKnown(row, { designator, guard: params.guard }, move));
+  }
+  return { success: placements.map(p => p.moved), failed: [], placements };
 }
 
 /**

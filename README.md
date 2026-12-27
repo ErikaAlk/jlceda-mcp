@@ -30,6 +30,8 @@ npm run build:all
 
 `pcb_create_component` 可指定 `documentUuid`，放置后按图元编号读取安装面、位置、角度和封装。放置失败或结果不确定时先检查目标 PCB，避免重复放置。直接在 PCB 上放置的器件需另查原理图同步和网络连接。
 
+`pcb_batch_move` 在清单外填写 `documentUuid`。写入前检查全组位号、重复项、坐标和锁定状态。逐件移动后读回实际位置，见 `placements`。执行途中发生错误会停止，已移动的元件保留当前位置。重新读取画布后再处理剩余元件。
+
 `pcb_route_stats` 可指定 `documentUuid`，返回 `projectUuid` 和 `documentUuid`。按网络和层统计带网络名的直线，`minWidth` 与结果共用 `unit`，默认毫米。指定门限和 `detail: true` 时列出低于门限的线段。
 
 指定 `nets` 时，`netsWithoutSegments` 列出在所选层没有匹配直线的网络。检查网络名称、选层、圆弧、铺铜和实际连通性。仅凭 `narrow: 0` 无法确认这些网络达标。

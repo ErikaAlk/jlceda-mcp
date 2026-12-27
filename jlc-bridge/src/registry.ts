@@ -37,6 +37,7 @@ import {
   listDifferentialPairs,
   listEqualLengthGroups,
   moveComponent,
+  batchMove,
   openDocument,
   relocateComponent,
   routeTrack,
@@ -129,6 +130,7 @@ const HANDLERS: Record<string, Handler> = {
 
   // PCB 写
   move_component: (p) => moveComponent(p as any),
+  batch_move_verified: p => batchMove(p as any),
   relocate_component: (p) => relocateComponent(p as any),
   relocate_component_verified: checkedRelocation,
   relocate_component_with_readback: checkedRelocation,

@@ -22,29 +22,10 @@ export function registerComponentTools(server: any, bridge: BridgeLink) {
   componentTool('pcb_preview_relocation', '只读预览搬迁元件会影响的走线、网络和锁定情况，不检查目标间距。', 'preview_relocation');
   componentTool('pcb_relocate_component', '搬迁元件并删除连接焊盘的走线，建议传入 pcb_preview_relocation 返回的 documentUuid', 'relocate_component_with_readback');
 
-  server.tool('pcb_batch_move', '批量移动多个元件', {
-    moves: z.array(z.object({
-      designator: z.string(),
-      x: z.number(),
-      y: z.number(),
-      rotation: z.number().optional(),
-    })).describe('移动列表 [{designator, x, y, rotation?}]'),
-  }, async ({ moves }: { moves: { designator: string; x: number; y: number; rotation?: number }[] }) => bridge.withinSession(async () => {
-    const context = await bridge.command('design_context') as { projectUuid: string; document?: { uuid: string; documentType: number } };
-    if (context.document?.documentType !== 3) throw new Error('请打开目标 PCB');
-    const results = { success: [] as string[], failed: [] as { designator: string; error: string }[] };
-    for (const m of moves) {
-      try {
-        const params: Record<string, unknown> = { designator: m.designator, x: m.x, y: m.y };
-        if (m.rotation !== undefined) params.rotation = m.rotation;
-        await bridge.command('pcb_move_checked', { ...params, projectUuid: context.projectUuid, documentUuid: context.document.uuid });
-        results.success.push(m.designator);
-      } catch (e: any) {
-        results.failed.push({ designator: m.designator, error: e.message });
-      }
-    }
-    return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-  }));
+  server.tool('pcb_batch_move', '批量移动元件，预先核对全组位号与锁定状态，逐件读回，出错时停止并需检查画布', {
+    documentUuid: move.shape.documentUuid,
+    moves: z.array(move.omit({ documentUuid: true })).min(1).describe('移动列表 [{designator, x, y, rotation?}]'),
+  }, (params: Record<string, unknown>) => checkedPcbCommand(bridge, 'batch_move_verified', params));
 
   server.tool('pcb_select_component', '在编辑器中选中元件', {
     designator: z.string().describe('元件位号'),
