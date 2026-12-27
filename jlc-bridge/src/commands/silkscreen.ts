@@ -551,7 +551,6 @@ export async function autoSilkscreen(params?: {
   const directions = [
     [1, 0], [-1, 0], [0, 1], [0, -1],
     [1, 1], [-1, 1], [1, -1], [-1, -1],
-    [0, 0],
   ];
 
   for (const item of sorted) {
@@ -576,17 +575,20 @@ export async function autoSilkscreen(params?: {
     let best = { x: ox, y: oy, rotation: orot, score: originalScore, distance: 0 };
     const angles = Array.from(new Set(allowed ?? [orot, ...angleCandidates]));
 
-    search: for (let radius = 0; radius <= maxRadius; radius += step) {
-      for (const [dx, dy] of directions) {
+    for (let radius = 0; radius <= maxRadius; radius += step) {
+      // 后续半径的最短位移也无法优于已找到的位置，保留坐标取整余量。
+      if (best.score === 0 && radius > best.distance + 0.001) break;
+      for (const [dx, dy] of radius === 0 ? [[0, 0]] : directions) {
         const x = round3(ox + dx * radius);
         const y = round3(oy + dy * radius);
+        const distance = Math.hypot(x - ox, y - oy);
+        if (best.score === 0 && distance >= best.distance) continue;
         for (const rotation of angles) {
           const candidateScore = score(primitiveId, candidateBox(item, x, y, rotation));
-          const distance = Math.hypot(x - ox, y - oy);
-          if (candidateScore < best.score || (candidateScore === best.score && distance < best.distance)) {
+          if (candidateScore === 0) {
             best = { x, y, rotation, score: candidateScore, distance };
+            break;
           }
-          if (best.score === 0 && best.distance <= step) break search;
         }
       }
     }
