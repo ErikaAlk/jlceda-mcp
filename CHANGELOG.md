@@ -1,0 +1,228 @@
+# 更新记录
+
+## 未发布
+
+扩展构建 `0.2.0+957dcb486c14` 支持手焊、接线及丝印检查。服务端会核对返回的检查范围，缺失接触长度、遮挡信息或焊盘对应关系时提示更新扩展。
+
+`inventory_bom` 支持单独核对线束、配件及手焊备件。板上用料优先，剩余库存按清单顺序分配。
+
+手焊与接线检查支持核对成品孔、针距、排距、焊脚伸出量、首脚方向、烙铁接触空间和插头遮挡。丝印可逐脚检查，按预览清单移动位号，并在 Gerber 中复核阻焊开窗、板边、钻孔和阻焊桥。
+
+库存支持按精确封装和标称值选型，列出缺少料号、绑定或封装的批次，并单列冲突批次。PCB 走线统计可分别指定各网络的线宽门限。
+
+批量移动支持预览已连接的图元并核对实际位置。`pcb_delete_selected` 需要提供 `documentUuid` 和 `expectedIds`，请先用 `pcb_get_selection` 读取目标选区。
+
+新增 `inventory_devices`，按现有库存查找可用于原理图的器件。
+器件搜索同时核对供应商和料号的顶层字段与属性字段，信息有冲突时不关联库存。
+库存查询与 BOM 同规格匹配会检查晶振描述中的频率单位，跳过只有封装数字或包含多个不同频率的描述。
+
+重建覆铜并关闭保留孤岛时，先检查所有需要修改的铺铜区域。存在锁定区域时列出其 ID 并停止写入。
+
+`pcb_route_track` 可传入目标 PCB 的 `documentUuid`，写入前会检查全部坐标、相邻点、线宽和信号层状态。坐标布线和焊盘布线均会逐段核对文档、端点、网络、线宽和层。执行中遇到错误将停止，已写入的线段会保留，请先核对画布。
+
+新增原理图和 PCB 快照、引脚差异、同层走线电阻、工作点、直流扫描、交流扫频、瞬态分析与上升时间检查。
+
+新增 `pcb_preview_relocation`，支持在移动前检查需要断开的走线和锁定情况。修复原位搬迁会删除走线的问题。移动和搬迁前会拒绝空位号和重复位号。
+
+整板核对可按库位列出原料号取料清单，并调用本地库存管家的规格匹配模块查询替代候选。多个位号需要同一批库存时，会在符合条件的批次间重新分配，尽量满足更多需求。
+
+新增五个本机机械设计工具，支持 STEP 和 STL 检查、装配预览、间隙采样、板件与实体有限元分析、卡扣计算。依赖安装与调用示例见[结构仿真](docs/mechanical.md)。
+
+新增库存管家只读检索，支持按最低数量、额定参数和误差筛选。器件库搜索优先显示库存充足的器件，整板核对可按生产数量计算缺料。
+
+增加指定工程窗口、器件库、原理图编辑、布线、覆铜重建和外壳生成。修复半离线客户端连接及错误文档上的 PCB 检查，展开分组的 DRC 结果。
+
+**2026-09-29** `pcb_move_component`、`pcb_relocate_component`（以及逐个调用前者的 `pcb_batch_move`）在 EDA 拒绝写入时照样报成功。
+`pcb_PrimitiveComponent.modify` 在 `api.js` 里调 `done()` 时没有 await，EDA 报的「对象参数不正确，无法应用到画布」没人接；
+`pcb_relocate_component` 是先挪元件再删走线，元件没挪成，连着它的走线照样被删掉。
+现在取到元件图元对象后先 `reset()` 读回画布现状，改完坐标和角度再 await 它的 `done()`，写入失败直接报错，搬迁时一条走线都不删。
+`done()` 会把元件的全部字段（层、锁定、位号、BOM 标记和其它属性）写回画布，先 `reset()` 是为了不拿查询时的旧值
+盖掉用户在这段时间里改过的内容；没传 `rotation` 时保持画布上现在的角度，原来用的是查询时读到的角度。
+锁定改按 `reset()` 读回的状态判断，查询之后才被锁上的元件也不动。
+`reset()` 会把不加入 BOM 的元件读成加入 BOM，照这个值写回，元件上挂着「Add into BOM」属性文字时 BOM 标记会被改掉，
+所以写回前按属性表里的原值重新设 BOM 标记。
+`x`、`y` 不是有限数、`rotation` 传了却不是有限数时直接报错：缺 `x` 时 EDA 只是不改 `x`，照样回成功；角度不是数时元件角度会被写成 NaN。
+返回的 `rotation` 是写回后的角度，EDA 会把它换算到 0～360°（比如 -90 返回 270）。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** 扩展靠构建标识 `CODE_BUILD` 认出挂在 `globalThis` 上的链路状态是上一版代码留下的，
+而它原来只取 `extension.json` 的版本号，改了扩展代码、版本号没变时认不出来。
+现在 `CODE_BUILD` 是「版本号+代码哈希」：`npm run build:ext` 先把哈希留空打包一遍，对产物取 SHA-256 前 12 位，再把哈希注入正式打包。
+改了代码哈希就变，源码没变时重新构建哈希不变，`npm --prefix jlc-bridge run watch` 也一样注入哈希。
+新代码第一次运行时发现构建标识变了，关掉旧连接重新连接，运行日志里记一条「检测到扩展代码已更新（旧 → 新）」，从这一条能看出 EDA 里跑的是哪一版。
+真机验证时发现，扩展连着的时候覆盖导入在 嘉立创EDA 3.2.166 上必然失败：EDA 卸载旧扩展时调 `WebSocket.close(undefined, 原因)`，
+浏览器拒绝这个调用，卸载中途停下，新包装不进去，JLC MCP 菜单消失，只能重启 EDA。卸载、停用扩展也一样。
+更新扩展要先点「JLC MCP → 暂停桥接」，再在扩展管理器里导入，点掉「安全提示」，最后点「恢复桥接」。
+按这个顺序连续导入三次都成功，版本号不变、只改一行代码的那次，日志里也记下了两个不同的哈希。快速开始和常见情况里补了这些步骤。
+改的是扩展，要在 EDA 里按上面的步骤重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_auto_silkscreen` 给候选位置打分时，把丝印的 `x`、`y` 当成外框中心画框，换角度时当成绕中心转。
+EDA 里文本和元件属性的坐标是对齐锚点（对齐方式有 9 种，只有居中对齐时锚点才在外框中心），字也是绕锚点转的，
+冲突检测用的却是 EDA 给的真实外框。锚点不在外框中心时，原位没压焊盘的丝印会被挪走，挪完的位置在 EDA 里可能还压着焊盘。
+现在原位的分数直接按真实外框算；候选位置平移时整个真实外框跟着平移，换角度时把外框四个角绕锚点转过角度差再取外接框。
+旋转方向对照 EDA 的 `pcb.js` 核实过：y 轴向上，角度逆时针为正；底层丝印上没勾镜像、顶层丝印上勾了镜像的字是左右翻转的，
+绕锚点转的方向和不翻转的字相反。原角度或角度差是 90° 的整数倍时，候选框和 EDA 的外框一致；
+两者都不是时候选框只会偏大，字越细长偏得越多（斜 45° 的 40×10 的字转到 0° 算成 50×50），这种丝印换角度的候选容易被判成冲突，多半只会平移。
+丝印条目多了 `mirror`（是否勾了镜像）。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_get_silkscreens` 查不出元件位号，`pcb_auto_silkscreen` 因此从来没挪过位号。
+扩展只读 `pcb_PrimitiveString.getAll()`，EDA 的 `pcb.js` 在这个接口里按 `!getParent()` 过滤，只给不挂在元件上的文本；
+位号、值这些挂在元件上的字是属性图元 `IPCB_PrimitiveAttribute`，真机上一块摆了 11 个元件的板查出来是 0 条丝印。
+现在顶层、底层丝印上显示出字的元件属性也一并收进来。每条丝印多了 `kind`：`string` 是文本，`attribute` 是元件属性；
+属性条目另有 `key`、`value`、`parentPrimitiveId` 和所属元件的 `designator`，`text` 是画布上显示的字（Key、Value 都显示时是 `Key:Value`）。
+隐藏的属性、不在丝印层的属性、勾了显示但没有字的属性都不收。
+属性的外框同样取 `pcb_Primitive.getPrimitivesBBox()`，取不到就报错并写出位号；属性所属的元件没有位号时也直接报错。
+挪动时文本和属性各自写回自己的图元：先 `reset()` 读回画布现状，改完坐标再 await 图元对象的 `done()`。
+`pcb_PrimitiveString.modify` / `pcb_PrimitiveAttribute.modify` 在 `api.js` 里调 `done()` 时没有 await，
+EDA 拒绝写入时报的「对象参数不正确，无法应用到画布」没人接，调用方照样拿到成功；
+`done()` 发的是同一个 modify 请求，现在写入失败会直接报错。
+`done()` 会把对象的全部字段写回画布，先 `reset()` 是为了不拿查询时的旧值盖掉用户在这段时间里改过的内容（比如位号）。
+自动避让的 `details` 里属性条目带所属元件位号。
+`pcb_move_silkscreen` 按 `primitiveId` 认出是文本还是元件属性，返回里带 `kind`；`rotation` 不是有限数时直接报错。
+两种都找不到时直接报错：原来不管什么 ID 都交给文本的 modify，EDA 找不到这个图元时也照样报成功。
+`pcb_get_feature_support` 的 `silkscreen.query` 改为文本、属性、元件查询和 `getPrimitivesBBox` 都在才算支持，
+`silkscreen.modify` 改为文本和属性查询都在才算支持。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_relocate_component` 的自动断线从来没删过走线，返回的 `deletedTracks` 恒为空。
+扩展要从 `pcb_PrimitivePad.getAll()` 的焊盘里挑出这个元件的焊盘，读的是 `getState_Designator()`、`getState_ParentPrimitiveId()`、
+`getState_CenterX()` 这些方法，EDA 的焊盘图元 `IPCB_PrimitivePad` 一个都没有（对照 EDA 安装目录 `pro-api` 下的 `api-types.d.ts` 核实），
+所以一个焊盘都挑不出来。现在用 `pcb_PrimitiveComponent.getAllPinsByPrimitiveId()` 直接拿元件的焊盘，
+再用每个焊盘的 `getConnectedPrimitives()` 让 EDA 判断哪些走线连着它。EDA 的连接检查只看同一网络，
+贴片焊盘只看同层、通孔焊盘各层都算，走线铜皮碰到焊盘铜皮就算。
+原来的写法只认端点落在焊盘中心 2 mil 以内的走线，可真机那块板上通孔焊盘、晶振焊盘、底层大焊盘的走线端点离中心 5 到几十 mil，照那个规则会漏删。
+EDA 认定连着的走线里，只删端点落在焊盘外框（四边放宽半个线宽）里的直线和圆弧；
+从焊盘上横穿过去的同网络走线两头还连着别处，不删；过孔、填充区域也不删。
+外框比铜皮大的圆形、旋转过的焊盘，横穿走线的拐点正好落在外框角上时仍会被删。
+连着的走线里有锁定的，直接报错，一条都不删，元件也不动。
+先移动元件、再删走线：EDA 移动元件时不碰走线，按移动前记下的 ID 照样删得到，移动失败时一条都不删。
+直线、圆弧分两次删，删圆弧这一步报错时，已经删掉的直线不会恢复。
+`netsToReroute` 只列元件焊盘上的网络，不再混进封装自带过孔的网络。
+
+同一天核对了 `pcb_get_silkscreens` / `pcb_auto_silkscreen` 读的 getter：
+焊盘取不到外框时，原来拿焊盘图元上不存在的 `getState_Diameter()` / `getState_PadDiameter()` 算避让框，读空之后一律按 10 mil 见方判冲突。
+现在焊盘、过孔、丝印的外框都取 `pcb_Primitive.getPrimitivesBBox()`，取不到就报错并写出图元 ID（真机上 39 个焊盘全都取得到）。
+过孔的 `getState_Diameter()` 是存在的，外框也一并改成这条路。
+丝印条目去掉了 `parentPrimitiveId`：文本图元 `IPCB_PrimitiveString` 没有这个方法，这个字段一直是空串。
+丝印只收顶层、底层丝印（层 3、4）上的文本，原来这两层读不到时会把所有层的文本都当成丝印。
+读文本、焊盘、过孔出错时直接报错，不再当成「没有」。
+这几处的图元对象都标成了类型包里的 `IPCB_*` 类型，再调用不存在的 getter，`npm run build:ext` 的类型检查会直接报错。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_get_pads` 返回的焊盘 `designator`、`parentPrimitiveId`、`shape` 全是空串，没有 `holeDiameter` / `diameter`，
+按位号过滤（如 `designator=R1`）一条都命中不了；`pcb_get_net_primitives` 里焊盘的 `designator` 也是空串。
+扩展读的 `getState_Designator()`、`getState_ParentPrimitiveId()`、`getState_HoleDiameter()`、`getState_Shape()` 这些方法，
+EDA 的焊盘图元 `IPCB_PrimitivePad` 一个都没有（对照 EDA 安装目录 `pro-api` 下的 `api-types.d.ts` 核实）。
+现在位号和所属元件从元件的 `getState_Pads()` 反查。那里给的焊盘 ID 只是后缀，焊盘的完整图元 ID 是「元件 ID + 后缀」
+（EDA 的 `pcb.js` 就是这么拼的，真机上 39 个焊盘也全是这样）；一个焊盘都拼不上时直接报错。
+外形和孔改读 `getState_Pad()` / `getState_Hole()`：返回 `shape` 和对应尺寸（矩形、圆形、长圆形是 `width` / `height`，
+矩形另有圆角比例 `cornerRadiusRatio`，是百分数），`hole` 在贴片焊盘上是 `null`，否则是 `{shape, diameter}`，槽孔多一个 `length`，
+尺寸单位 mil。另外补上了 `padNumber` 和 `rotation`。
+扩展里焊盘和元件的图元对象改标成类型包里的 `IPCB_PrimitivePad` / `IPCB_PrimitiveComponent`，
+再调用不存在的 getter，`npm run build:ext` 的类型检查会直接报错。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_get_state` 返回的每个元件 `width`、`height` 都是 0，`boardBounds` 也只按元件中心点围出来。
+扩展读的是 `getState_Width()` / `getState_Height()`，EDA 的器件图元 `IPCB_PrimitiveComponent` 没有这两个方法
+（对照 EDA 安装目录 `pro-api` 下的 `api-types.d.ts` 核实）。现在宽高取自 `pcb_Primitive.getPrimitivesBBox()`
+给出的元件外框（mil），`boardBounds` 直接按各元件外框的并集算。取不到某个元件的外框时直接报错并写出位号。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+
+**2026-09-29** `pcb_get_tracks` 和 `pcb_get_net_primitives` 返回的每条导线 `width` 都是 0。
+扩展读的是 `getState_Width()`，EDA 的导线图元 `IPCB_PrimitiveLine` 没有这个方法，
+线宽要从 `getState_LineWidth()` 读（对照 EDA 安装目录 `pro-api` 下的 `api-types.d.ts` 核实）。
+改的是扩展，要在 EDA 里重新导入 `jlc-bridge/build/jlc-bridge.eext` 才生效。
+顺带把 `tests/reconnect-live.test.mjs` 的端口改成运行时现取：原来写死 18931，
+本机有别的程序占着这个端口时 broker 起不来，「EDA 先起、端口上没有任何人」这一步的前提也不成立。
+
+**2026-08-25** 只动 README。标题从 `# jlceda-mcp —— 让 Claude Code 直接操作 嘉立创EDA 专业版`
+收成 `# jlceda-mcp`，正下方那段本来就把这件事说清楚了。正文里的破折号
+22 → 0，几处列表项开头的加粗标签去掉。内容一条没删，没有出新版本。
+
+## v0.2.0（2026-08-04）
+
+整个重构了一遍。用户报的三个问题各有各的根因：
+
+**① 「点状态要等很久」**
+`showStatus` 里会顺手跑一遍建链，卡在 5 秒的 WebSocket 超时上。
+现在状态只读内存里的缓存，秒开；而且状态直接写在菜单标题上，多数时候不用点开。
+
+**② 「连不上 WebSocket」**
+根因不在扩展，旧架构是三段，中间那个 gateway 是要**手动双击 .bat** 才启动的。
+排查时 18800 端口上一个监听都没有。现在 broker 内嵌进 mcp-server，起 Claude Code 就有；
+多个 Claude Code 会话会自动竞选，谁先起来谁当 broker。
+（顺带确认了：扩展的「允许外部交互」权限一直是勾着的，不是权限问题。）
+
+**③ 「必须点两下 Enable/Disable 才能用」**
+这条最有意思：**EDA 每次调用扩展函数（包括每次点菜单）都会把整个 bundle 重新读出来、
+重新 eval 一遍**，模块级变量在两次点击之间根本不保留。旧代码是按「模块常驻」写的，
+于是内存里的开关恒为 false、存盘的开关是 true，第一下被判成「关闭」，第二下才真的打开。
+现在所有跨调用的状态挂在 `globalThis` 上，连接用幂等的 `ensureLink()`，
+装完即用，不需要点任何开关。
+
+顺带修掉的哑 bug（都是「不报错但结果是错的」那种）：
+
+- `pcb_auto_silkscreen` 调了一个从来没定义过的 `round3()`，一调用就 ReferenceError，
+  也就是说这个工具从来没成功跑过
+- `pcb_create_via` 发 `drill`、扩展只认 `holeDiameter`，钻孔尺寸被静默丢掉，
+  所有过孔都按默认 10 mil 建出来
+- `pcb_create_diff_pair` 发 `posNet/negNet`、扩展只认 `positiveNet/negativeNet`，
+  每次都报「缺参数」
+- `pcb_get_pads` 的 `designator` 参数被静默忽略，查谁都返回全部焊盘
+- `pcb_screenshot` 读 `data.image`、扩展给的是 `data.imageDataUrl`，从来没返回过图片
+- `pcb_get_silkscreens` 从不传 `includeConflicts`，扩展里那套冲突检测等于永远关着
+- `pcb_get_board_info` 找的是 `info.sch.uuid`，而 EDA 给的是 `info.schematic.uuid`，
+  `schematicUuid` 一直返回空串，`sch_*` 那几个工具和「切到原理图」都没法用
+  （这条是接上真机之后第一次调用才发现的）
+- 原理图那一整块基本是废的（真机上量出来的）：
+  `sch_PrimitiveComponent.getAll()` 不传器件类型，会把网络标识/端口/标签也当成元件返回，
+  实测 311 条里只有 164 条有位号，所以看着像「元件字段全是空的」；
+  `value` 读的是不存在的 `getState_Value()`（真值在 `getState_OtherProperty()` 里）；
+  库引用读的是不存在的 `getState_LibraryUuid()`（真接口是 `getState_Component()`）；
+  网络读的是 `sch_PrimitivePin.getAll()`，那个拿的是**符号编辑器里的引脚**，
+  在原理图页上恒为 0 条，网络得走 `sch_Net.getAllNets()`
+- **原理图的 API 只在「当前打开的是原理图页」时才工作**。在 PCB 页上调 `sch_run_drc`，
+  EDA 回一句 `doctype(3) not support`（3 = PCB），光看这句猜不到是标签页不对。
+  现在 `sch_*` 三个命令都会先自动切过去，并在返回值里说明切过（`switchedToSchematic`）
+- 切完页**不能定长 sleep 就去读**：真机上等 600ms 读到 49 个元件，等加载完是 164 个，
+  少掉的那些不报错、就是静悄悄地没有。现在轮询到「元件数连续几拍不再变」才读
+- `sch_Netlist.getNetlist()` 官方已标 `@deprecated`，而且**调下去永远不返回**
+  （整条链路被它占满 60 秒）。改用官方指定的 `sch_ManufactureData.getNetlistFile()`
+- 扩展侧加了 45 秒的命令级超时：EDA 的接口真的会卡死，没这道闸的话一条命令能把链路占满，
+  而且报出来的错还不知道是哪个动作
+- 网络名三条路依次兜底：`sch_Net`（这版 EDA 上实测为空）→ 网络标签/标识/端口（可跨图页）
+  → 当前页导线；返回里带 `netSource` / `netScope`，别让人以为拿到的都是全工程的
+- `sch_get_netlist` 默认只给概览：整份网表在真实板子上是 **35 万字符**，原样返回等于没法用。
+  现在默认给「有哪些网络、各挂几个引脚」，要细节就传 `nets` / `designators` 点查，
+  `raw:true` 才给原文。网表里有完整的引脚→网络映射，这是拿连接关系最靠谱的一条路
+- `includeProperties:false` 时 `value` 也要有：值藏在 `otherProperty` 里，
+  不能因为「不要属性表」把值一起吞掉
+- 文件轮询那条「备用传输」其实一直是死的：它用 `sys_File.mkdir` 建目录，
+  而这个 API 在 EDA 3.x 根本不存在，目录建不出来 ⇒ 所有读写静默失败。已删掉
+
+其它变化：
+
+- 菜单重做：状态灯 + 写清楚结果的动作项（「暂停桥接」而不是「Enable/Disable」），全中文
+- 扩展从 2765 行单文件拆成 12 个模块；120 行的 switch 换成动作表，
+  不认识的动作会把支持的动作列表一起报出来
+- broker 挡掉来自网页的连接（任意站点都能连本机 WebSocket，不挡就是个洞），
+  嘉立创EDA 自己的来源在白名单里
+- 命令结果只回给发起的那个客户端，不再广播
+- EDA 断线时在飞的命令立刻失败，不再干等 60 秒超时
+- 加了 42 项自动化测试，其中扩展那组是把真实产物装进复刻的 EDA 沙箱里跑的
+- 旧配置里的 `GATEWAY_WS_URL` 仍然认（只取里面的端口），换新版不用改 `~/.claude.json`
+- **先开 EDA、后开 Claude Code 也会自己连上**：`sys_WebSocket` 连不上时一个回调都不给，
+  没有连接超时的话状态会永远停在「正在连接」、心跳再也不会重新 register，
+  表现就是「必须手动点一次重连」。现在 1.8 秒没通就推倒重来，每 2 秒重试一次；
+  broker 收到 hello 也会立刻回一帧，不用等它下一次心跳
+- 对端消失（Claude Code 退出）时改由扩展主动 ping 探活，2 秒左右就发现，
+  不再干等 11 秒的接收超时
+- 菜单不再自相矛盾：状态行和「暂停/恢复」那一项以前分别读 `phase` 和 `enabled`，
+  两者一旦不同步就出现「状态行写着已暂停、下面却摆着『暂停桥接』」。现在同源推导。
+  根因是 `boot()` 每次都用存盘值覆盖内存里的开关，而 `sys_Storage` 的写是异步的、
+  失败还被吞掉，存盘一失败，用户刚点下的暂停就被读回来的旧值冲掉了
+
+## v0.1.x
+
+原作者 [hyl64](https://github.com/hyl64/jlcmcp) 的版本。

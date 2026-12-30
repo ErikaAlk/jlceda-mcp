@@ -234,6 +234,8 @@ BOM 标记按 `!!attrsMap['Add into BOM']` 算，值是 `"no"` 也读成 `true`�
 
 ## 常见任务
 
+更新记录统一写入根目录的 [CHANGELOG.md](CHANGELOG.md)。开发中的变化写在「未发布」下，发布时补充版本号和日期。README 只保留链接。
+
 **改了扩展**：`npm run build:ext` → EDA 菜单「JLC MCP → 暂停桥接」→ 扩展管理器导入 `.eext`（同 UUID 会覆盖）→
 点掉「安全提示」→「JLC MCP → 恢复桥接」→ `npm run live` 验证。不先暂停的话导入必然失败（见不变量 1）。
 跑的是哪一版看运行日志里的「检测到扩展代码已更新（旧 → 新）」，导入有没有写进去看 IndexedDB 的时间戳（见「环境坑」）。
@@ -243,7 +245,7 @@ BOM 标记按 `!!attrsMap['Add into BOM']` 算，值是 `"no"` 也读成 `true`�
 **加一个新命令**：
 `jlc-bridge/src/commands/` 里写实现 → `registry.ts` 里加一行 →
 `src/tools/` 里加对应的 MCP 工具。**两边的参数名要对齐**，
-旧版栽过四次「参数名对不上，静默丢参数」，见 README 更新记录。
+旧版曾四次因参数名不一致而静默丢失参数，详见 [更新记录](CHANGELOG.md)。
 
 **改协议**：两份 `protocol.ts` 一起改，`PROTOCOL_VERSION` 加一。
 
